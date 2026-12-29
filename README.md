@@ -1,1 +1,30 @@
-# finanzas
+# Finanzas — cliente
+
+React 19 + TypeScript + Tailwind 4, build propio con Bun
+(`build-client.mjs` → `www/`, ES2019 para WebViews viejos), Capacitor 7
+(`com.finanzas.app`, esquema `finanzas://`), carcasa nativa congelada
+desde la APK 1.0.0 con los mismos 22 plugins que Suscripciones y OTA
+desde GitHub Pages (`ota.json` + zip con SHA-256, vuelta atrás sola si
+no arranca). Arranque instantáneo con la última copia del panel.
+
+- Web prevista: https://pablocuadrapareja911.github.io/finanzas/
+- Servidor previsto: https://finanzas-server.onrender.com/actions
+  (incrustado al compilar; el build falla si no es el de producción
+  salvo `ALLOW_NONPROD_SERVER=1` para pruebas locales).
+
+```bash
+bun install
+bun run test
+bun x tsc --noEmit -p tsconfig.json
+node scripts/check-native-shell.mjs
+bun ./build-client.mjs        # genera www/
+node scripts/make-ota.mjs www /tmp/ota-out
+python3 scripts/generate-logo.py   # regenera iconos
+```
+
+Publicar: subir versión en `package.json`, reconstruir `www/`,
+commit de `src/` + `www/` y push a `main` del repo `finanzas`
+(workflow `build-apk.yml`: chequeos, APK, Pages+OTA y Release).
+La APK se firma con un keystore propio de Finanzas (ver INFORME.md);
+sin los secretos en GitHub, web+OTA salen igual y la APK firmada se
+adjunta a mano, como la 1.0.4 de Suscripciones.

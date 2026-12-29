@@ -1,0 +1,192 @@
+// Gráficas a mano (SVG/CSS, sin librería: llega por OTA y no pesa).
+// Barras que crecen con anim-bar, donut que se dibuja, todo suave.
+import { useEffect, useState } from "react";
+import type { Category, Currency, MonthData } from "./types";
+import { fmtFor, fmtShort, MONTHS_SHORT } from "./lib";
+import { Card, ProgressBar, SectionTitle } from "./ui";
+
+export function IncomeVsExpense({ months, currency, currentMonth }: {
+  months: MonthData[]; currency: Currency; currentMonth: number;
+}) {
+  const max = Math.max(1, ...months.flatMap((m) => [m.incomeCents, m.expenseCents]));
+  const fmt = fmtShort(currency);
+  return (
+    <Card color="#7c3aed">
+      <SectionTitle color="#7c3aed">Ingresos vs gastos por mes</SectionTitle>
+      <div className="mb-3 flex gap-4 text-sm font-bold">
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-3 rounded" style={{ background: "#059669" }} />
+          Ingresos</span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-3 rounded" style={{ background: "#db2777" }} />
+          Gastos</span>
+      </div>
+      <div className="flex h-44 items-end gap-1" role="img"
+        aria-label="Gráfica de barras de ingresos y gastos por mes">
+        {months.map((m, i) => (
+          <div key={m.month} className="flex flex-1 flex-col items-center gap-1"
+            title={`${MONTHS_SHORT[i]}: ingresos ${fmt(m.incomeCents)}, gastos ${fmt(m.expenseCents)}`}>
+            <div className="flex h-36 w-full items-end justify-center gap-[2px]">
+              <div className="anim-bar w-[42%] rounded-t-md"
+                style={{ height: `${Math.max(1.5, (m.incomeCents / max) * 100)}%`,
+                  background: "linear-gradient(180deg,#059669,#05966999)",
+                  animationDelay: `${i * 45}ms`,
+                  opacity: m.month === currentMonth ? 1 : 0.82 }} />
+              <div className="anim-bar w-[42%] rounded-t-md"
+                style={{ height: `${Math.max(1.5, (m.expenseCents / max) * 100)}%`,
+                  background: "linear-gradient(180deg,#db2777,#db277799)",
+                  animationDelay: `${i * 45 + 60}ms`,
+                  opacity: m.month === currentMonth ? 1 : 0.82 }} />
+            </div>
+            <span className={`text-[10px] font-bold ${m.month === currentMonth ? "text-[var(--text)]" : "text-[var(--dim)]"}`}>
+              {MONTHS_SHORT[i]}</span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+export function ExpenseDonut({ categories, currency }: {
+  categories: Category[]; currency: Currency;
+}) {
+  const fmt = fmtFor(currency);
+  const groups = new Map<string, { total: number; color: string }>();
+  for (const c of categories.filter((x) => x.kind === "expense" && x.annualCents > 0)) {
+    const g = groups.get(c.group) ?? { total: 0, color: c.color };
+    g.total += c.annualCents; groups.set(c.group, g);
+  }
+  const items = [...groups.entries()].map(([name, v]) => ({ name, ...v }))
+    .sort((a, b) => b.total - a.total);
+  const total = items.reduce((s, i) => s + i.total, 0);
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => setDrawn(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+  const R = 70, CIRC = 2 * Math.PI * R;
+  let offset = 0;
+  return (
+    <Card color="#db2777" delay={80}>
+      <SectionTitle color="#db2777">Gasto por categoría</SectionTitle>
+      {total === 0 ? (
+        <p className="text-[var(--dim)]">Todavía no hay gastos este año. Apunta el primero con el botón +.</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-5">
+          <svg viewBox="0 0 180 180" className="h-44 w-44 shrink-0" role="img"
+            aria-label="Donut de gasto por grupo de categorías">
+            <circle cx="90" cy="90" r={R} fill="none" strokeWidth="26"
+              stroke="var(--surface-2)" />
+            {items.map((item) => {
+              const frac = item.total / total;
+              const dash = drawn ? frac * CIRC : 0;
+              const el = (
+                <circle key={item.name} cx="90" cy="90" r={R} fill="none"
+                  strokeWidth="26" stroke={item.color} className="donut-seg"
+                  strokeDasharray={`${Math.max(0, dash - 2)} ${CIRC}`}
+                  strokeDashoffset={-offset * CIRC}
+                  transform="rotate(-90 90 90)" strokeLinecap="butt" />
+              );
+              offset += frac;
+              return el;
+            })}
+            <text x="90" y="86" textAnchor="middle" fontSize="15" fontWeight="800"
+              fill="var(--text)">{fmt(total)}</text>
+            <text x="90" y="106" textAnchor="middle" fontSize="11"
+              fill="var(--dim)">gastos del año</text>
+          </svg>
+          <ul className="min-w-44 flex-1 space-y-2">
+            {items.map((item, i) => (
+              <li key={item.name} className="anim-rise flex items-center gap-2 text-sm"
+                style={{ animationDelay: `${i * 60}ms` }}>
+                <span className="h-3 w-3 shrink-0 rounded" style={{ background: item.color }} />
+                <span className="flex-1 font-semibold">{item.name}</span>
+                <span className="font-bold">{Math.round((item.total / total) * 100)}%</span>
+                <span className="text-[var(--dim)]">{fmt(item.total)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function SavingsChart({ months, currency }: {
+  months: MonthData[]; currency: Currency;
+}) {
+  const max = Math.max(1, ...months.map((m) => Math.abs(m.balanceCents)));
+  const fmt = fmtShort(currency);
+  const cumulative: number[] = [];
+  months.reduce((s, m, i) => (cumulative[i] = s + m.balanceCents), 0);
+  return (
+    <Card color="#059669" delay={160}>
+      <SectionTitle color="#059669">Ahorro mes a mes</SectionTitle>
+      <p className="mb-3 text-sm text-[var(--dim)]">
+        Verde: ese mes ahorraste. Rosa: gastaste más de lo que entró.
+        Acumulado del año: <strong className="text-[var(--text)]">
+          {fmt(cumulative[11] ?? 0)}</strong>
+      </p>
+      <div className="flex h-36 items-stretch gap-1" role="img"
+        aria-label="Barras de ahorro por mes">
+        {months.map((m, i) => {
+          const h = Math.max(2, (Math.abs(m.balanceCents) / max) * 48);
+          const pos = m.balanceCents >= 0;
+          return (
+            <div key={m.month} className="relative flex-1"
+              title={`${MONTHS_SHORT[i]}: ${fmt(m.balanceCents)}`}>
+              <div className="absolute left-0 right-0 top-1/2 border-t border-dashed border-[var(--border)]" />
+              <div className="anim-bar absolute left-[15%] right-[15%] rounded-md"
+                style={{ height: `${h}%`,
+                  ...(pos ? { bottom: "50%" } : { top: "50%" }),
+                  background: pos
+                    ? "linear-gradient(180deg,#059669,#05966999)"
+                    : "linear-gradient(180deg,#db277799,#db2777)",
+                  animationDelay: `${i * 45}ms` }} />
+              <span className="absolute -bottom-5 left-0 right-0 text-center text-[10px] font-bold text-[var(--dim)]">
+                {MONTHS_SHORT[i]}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="h-5" />
+    </Card>
+  );
+}
+
+export function LeisureChart({ budgetCents, spentCents, balanceCents,
+  leisurePct, currency }: {
+  budgetCents: number; spentCents: number; balanceCents: number;
+  leisurePct: number; currency: Currency;
+}) {
+  const fmt = fmtFor(currency);
+  const allowed = budgetCents + Math.max(0, balanceCents + spentCents - budgetCents);
+  const pct = allowed > 0 ? (spentCents / allowed) * 100 : 0;
+  const over = balanceCents < 0;
+  return (
+    <Card color="#d97706" delay={240}>
+      <SectionTitle color="#d97706">Ocio: tu {leisurePct}%</SectionTitle>
+      <div className="flex items-baseline gap-2">
+        <span className="text-4xl font-extrabold tracking-tight"
+          style={{ color: over ? "#db2777" : "#059669" }}>{fmt(balanceCents)}</span>
+        <span className="font-semibold text-[var(--dim)]">
+          {over ? "por encima de tu ocio" : "te quedan de ocio"}</span>
+      </div>
+      <div className="mt-4">
+        <ProgressBar pct={pct} color={over ? "#db2777" : "#d97706"} height={16} />
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+        <div className="rounded-2xl bg-[var(--surface-2)] p-3">
+          <p className="text-[var(--dim)]">Ocio permitido</p>
+          <p className="text-lg font-extrabold">{fmt(allowed)}</p>
+          <p className="text-xs text-[var(--dim)]">{leisurePct}% de ingresos + ingresos X</p>
+        </div>
+        <div className="rounded-2xl bg-[var(--surface-2)] p-3">
+          <p className="text-[var(--dim)]">Ocio consumido</p>
+          <p className="text-lg font-extrabold">{fmt(spentCents)}</p>
+          <p className="text-xs text-[var(--dim)]">{Math.round(pct)}% del permitido</p>
+        </div>
+      </div>
+    </Card>
+  );
+}
