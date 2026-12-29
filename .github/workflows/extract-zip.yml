@@ -14,13 +14,13 @@ jobs:
       - name: Extraer app/ a la raiz
         run: |
           set -eux
-          ls -la
           unzip -o finanzas-app.zip
-          ls -la app
           rsync -a app/ ./
-          rm -rf app finanzas-app.zip .github/workflows/extract-zip.yml
+          mv .github/workflows/build-apk.yml ./build-apk.yml.txt
+          rm -rf app finanzas-app.zip
           ls -la
           ls -la .github/workflows
+          head -n 60 build-apk.yml.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
