@@ -511,10 +511,55 @@ export function readGoogleConfig(
 export function shouldShowGoogleButton(input: {
   config: GoogleConfig | null; isNative: boolean;
 }): boolean {
-  // En la carcasa Android GIS web no funciona de forma fiable
-  // (origen capacitor://): el botón va solo en web, sin fingir.
-  return !input.isNative && input.config?.enabled === true
+  // 1.0.3: el botón se ve en web Y en la APK. En web entra directo
+  // con GIS; en Android abre la web oficial en el navegador del
+  // sistema y vuelve a la app con un código de un solo uso. Solo se
+  // oculta si Google no está activado de verdad en el servidor.
+  return input.config?.enabled === true
     && Boolean(input.config.clientId);
+}
+
+/** Web oficial donde Google sí funciona (origen registrado). */
+export const GOOGLE_APP_WEB_URL =
+  "https://pablocuadrapareja911.github.io/finanzas/";
+
+/** URL que abre la APK en el navegador del sistema. Los datos van
+ *  en el fragmento (#): no viajan a ningún servidor ni quedan en
+ *  registros; la web los lee y devuelve un código de un solo uso. */
+export function googleAppWebUrl(input: {
+  state: string; challenge: string; inviteCode?: string;
+}): string {
+  const params = new URLSearchParams({
+    googleApp: "1", state: input.state, challenge: input.challenge,
+  });
+  const invite = (input.inviteCode ?? "").trim().toUpperCase();
+  if (invite) params.set("invite", invite);
+  return `${GOOGLE_APP_WEB_URL}#${params.toString()}`;
+}
+
+export type GoogleAppRequest = {
+  state: string; challenge: string; inviteCode: string;
+};
+
+/** Lee la petición de la APK en el fragmento de la web oficial. */
+export function googleAppRequestFromHash(
+  hash: string,
+): GoogleAppRequest | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  if (params.get("googleApp") !== "1") return null;
+  const state = params.get("state")?.trim() ?? "";
+  const challenge = params.get("challenge")?.trim() ?? "";
+  if (!state || !/^[a-f0-9]{64}$/.test(challenge)) return null;
+  return {
+    state, challenge,
+    inviteCode: (params.get("invite") ?? "").trim().toUpperCase(),
+  };
+}
+
+/** Enlace de vuelta a la APK con el código de un solo uso. */
+export function googleAppReturnUrl(code: string, state: string): string {
+  const params = new URLSearchParams({ code, state });
+  return `finanzas://google-auth?${params.toString()}`;
 }
 export function googleLoginArgs(
   idToken: string, inviteCode?: string,

@@ -21,7 +21,10 @@ import { Capacitor } from "@capacitor/core";
 import { CapacitorUpdater } from "@capgo/capacitor-updater";
 import { useEffect, useRef, useState } from "react";
 import { APP_VERSION } from "./api";
-import { joinCodeFromDeepLink, PENDING_JOIN_KEY } from "./deep-link";
+import {
+  googleAuthFromDeepLink, GOOGLE_APP_RETURN_KEY, joinCodeFromDeepLink,
+  PENDING_JOIN_KEY,
+} from "./deep-link";
 import {
   isVersion,
   OTA_MANIFEST_URL,
@@ -73,9 +76,19 @@ export function OtaBanner() {
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") {
       return;
     }
-    // Enlace profundo (invitación al hogar): guardar el código donde
-    // ya lo busca la pantalla de acceso y recargar sin perder sesión.
-    void App.addListener("appUrlOpen", ({ url }) => {
+    // Enlaces profundos: invitación al hogar y vuelta de Entrar con
+    // Google (finanzas://google-auth). Se guarda donde lo busca la
+    // pantalla de acceso y se recarga sin perder sesión.
+    const handleDeepLink = (url: string) => {
+      const google = googleAuthFromDeepLink(url);
+      if (google) {
+        try {
+          window.localStorage.setItem(
+            GOOGLE_APP_RETURN_KEY, JSON.stringify(google));
+        } catch { return; }
+        window.location.reload();
+        return;
+      }
       const code = joinCodeFromDeepLink(url);
       if (!code) return;
       try {
@@ -83,7 +96,14 @@ export function OtaBanner() {
         window.localStorage.setItem(PENDING_JOIN_KEY, code);
       } catch { return; }
       window.location.reload();
-    }).catch(() => { /* sin enlaces profundos: la app sigue igual */ });
+    };
+    void App.addListener("appUrlOpen", ({ url }) => handleDeepLink(url))
+      .catch(() => { /* sin enlaces profundos: la app sigue igual */ });
+    // Arranque en frío desde el enlace de Google: appUrlOpen puede
+    // no disparar si la app estaba cerrada.
+    void App.getLaunchUrl()
+      .then((launch) => { if (launch?.url) handleDeepLink(launch.url); })
+      .catch(() => undefined);
     void (async () => {
       try {
         // Primero confirmar que este paquete vive (anti vuelta atrás

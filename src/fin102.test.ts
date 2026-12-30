@@ -5,7 +5,8 @@ import {
   amountPreviewText, backupDownloadMessage, budgetWarningOnEntry,
   budgetsSummary, canExportBackup, connectSheetWarning102,
   disconnectSheetWarning102, entryAuthorLabel, exportFailureMessage,
-  friendlyErrorMessage, googleErrorMessage, googleLoginArgs,
+  friendlyErrorMessage, googleAppRequestFromHash, googleAppReturnUrl,
+  googleAppWebUrl, googleErrorMessage, googleLoginArgs,
   groupForKind, heirCandidate, householdDisplayName, inviteExplanation,
   isFreshStart, isGoalAchieved, leaveOwnerWarning,
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
@@ -244,8 +245,9 @@ describe("Entrar con Google: solo si está activado de verdad", () => {
     expect(on).toEqual({ enabled: true,
       clientId: "abc.apps.googleusercontent.com" });
     expect(shouldShowGoogleButton({ config: on, isNative: false })).toBe(true);
-    // En la carcasa Android no se enseña (GIS web no va ahí).
-    expect(shouldShowGoogleButton({ config: on, isNative: true })).toBe(false);
+    // 1.0.3 (caso Pablo): en la APK también se ve; abre el navegador
+    // del sistema y vuelve con código de un solo uso.
+    expect(shouldShowGoogleButton({ config: on, isNative: true })).toBe(true);
     // Sin activación o sin client id: ningún botón simulado.
     expect(shouldShowGoogleButton({
       config: readGoogleConfig({ googleLogin: false,
@@ -272,8 +274,29 @@ describe("Entrar con Google: solo si está activado de verdad", () => {
   });
 });
 
+describe("Entrar con Google en la APK (1.0.3, caso Pablo)", () => {
+  test("URL al navegador del sistema y vuelta a la app", () => {
+    const challenge = "a".repeat(64);
+    const url = googleAppWebUrl(
+      { state: "estado-1", challenge, inviteCode: " abc " });
+    expect(url).toStartWith(
+      "https://pablocuadrapareja911.github.io/finanzas/#");
+    const req = googleAppRequestFromHash(new URL(url).hash);
+    expect(req).toEqual(
+      { state: "estado-1", challenge, inviteCode: "ABC" });
+    expect(googleAppRequestFromHash("#googleApp=1&state=x")).toBeNull();
+    expect(googleAppReturnUrl("codigo-largo-de-un-solo-uso", "estado-1"))
+      .toBe("finanzas://google-auth?code=codigo-largo-de-un-solo-uso&state=estado-1");
+    const auth = src("auth.tsx");
+    expect(auth).toContain("Continuar con Google");
+    expect(auth).toContain("Browser.open");
+    expect(auth).toContain('"googleLoginForApp"');
+    expect(auth).toContain('"exchangeGoogleAppCode"');
+  });
+});
+
 describe("versión y servidor propio", () => {
-  test("cliente 1.0.2 contra finanzas-server-axfi (no el ajeno)", () => {
+  test("cliente 1.0.3 contra finanzas-server-axfi (no el ajeno)", () => {
     for (const f of ["api.ts"]) {
       expect(src(f)).toContain("https://finanzas-server-axfi.onrender.com");
       expect(src(f)).not.toContain("https://finanzas-server.onrender.com");
@@ -285,7 +308,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.2");
+    expect(pkg.version).toBe("1.0.3");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as

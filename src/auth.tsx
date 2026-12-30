@@ -22,13 +22,15 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Capacitor } from "@capacitor/core";
+import { Browser } from "@capacitor/browser";
 import {
   ApiError, api, GOOGLE_CLIENT_ID, SERVER_ORIGIN, SESSION_EXPIRED_EVENT,
   callAction, fileToBase64, getSessionToken, requestPersistentStorage,
   setSessionToken,
 } from "./api";
 import {
-  friendlyErrorMessage, googleErrorMessage, googleLoginArgs,
+  friendlyErrorMessage, googleAppRequestFromHash, googleAppReturnUrl,
+  googleAppWebUrl, googleErrorMessage, googleLoginArgs,
   heirCandidate, INVALID_INVITE_MESSAGE, inviteExplanation,
   inviteLevelLabel, leaveOwnerWarning, readGoogleConfig,
   REGISTER_INVITE_EXPLANATION, REMEMBERED_LEVEL_EXPLANATION,
@@ -41,6 +43,9 @@ import {
   clearStartupSnapshots, HOUSEHOLD_CHANGED_EVENT, initialAuthStatus,
   ownerKeyFor, writeActiveHouseholdId,
 } from "./startup-cache";
+import {
+  GOOGLE_APP_PENDING_KEY, GOOGLE_APP_RETURN_KEY,
+} from "./deep-link";
 import {
   accessLevelLabel, normalizeAccessLevel, readSessionExpiry,
   registrationErrorMessage,
@@ -316,6 +321,10 @@ type AuthState = {
   googleLogin: (idToken: string, inviteCode?: string) => Promise<{
     needsTwoFactor: boolean; needsEmailVerification: boolean;
   }>;
+  googleLoginForApp: (idToken: string, inviteCode: string,
+    challenge: string) => Promise<string>;
+  exchangeGoogleAppCode: (code: string, verifier: string,
+    totpCode?: string) => Promise<{ needsTwoFactor: boolean }>;
   logout: (msg?: string) => Promise<void>;
   setUser: (user: User) => void;
   clearNotice: () => void;
@@ -525,6 +534,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { needsTwoFactor: false, needsEmailVerification: false };
   }, [finishAuth]);
 
+  const googleLoginForApp = useCallback(async (
+    idToken: string, inviteCode: string, challenge: string,
+  ) => {
+    const res = await callAction<unknown>("googleLoginForApp", {
+      ...googleLoginArgs(idToken, inviteCode), challenge,
+    });
+    const appCode = isRecord(res) ? str(res.appCode) : null;
+    if (!appCode) throw new Error("Google no ha confirmado tu cuenta. Vuelve a intentarlo.");
+    return appCode;
+  }, []);
+
+  const exchangeGoogleAppCode = useCallback(async (
+    code: string, verifier: string, totpCode?: string,
+  ) => {
+    const res = await callAction<unknown>("exchangeGoogleAppCode", {
+      code, verifier,
+      ...(totpCode ? { totpCode: totpCode.trim() } : {}),
+    });
+    if (isRecord(res) && res.needsTwoFactor === true) {
+      return { needsTwoFactor: true };
+    }
+    await finishAuth(res);
+    return { needsTwoFactor: false };
+  }, [finishAuth]);
+
   const logout = useCallback(async (msg?: string) => {
     try { await callAction<unknown>("logout", {}); } catch { /* salimos igual */ }
     signOutLocal(msg ?? "Has cerrado sesión. Hasta luego.");
@@ -532,7 +566,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      status, user, notice, login, register, googleLogin, logout,
+      status, user, notice, login, register, googleLogin,
+      googleLoginForApp, exchangeGoogleAppCode, logout,
       setUser, retrySession,
       completeAuth: finishAuth,
       clearNotice: () => setNotice(""),
@@ -548,12 +583,13 @@ const inputCls = "w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3.5 text-base
 const labelCls = "mb-1.5 block text-sm font-bold";
 
 // ---------- Entrar con Google (Google Identity Services) ----------
-// Solo en web y solo si está activado de verdad: la app tiene que
-// decir googleLogin:true en /health y tiene que haber un client id
-// web público (googleClientId de /health o constante de build).
-// Sin eso NO se enseña ningún botón. En la carcasa Android GIS web
-// no funciona de forma fiable (origen capacitor://), así que allí
-// tampoco se enseña: se entra con correo, sin fingir.
+// Solo si está activado de verdad: el servidor tiene que decir
+// googleLogin:true en /health y tiene que haber un client id web
+// público. Sin eso NO se enseña ningún botón. En web entra directo
+// con GIS; en la APK (1.0.3) el botón abre la web oficial en el
+// navegador del sistema y vuelve por finanzas://google-auth con un
+// código de un solo uso, porque GIS no funciona dentro de la
+// carcasa Android (origen capacitor://).
 type GisCredential = { credential?: string };
 type GisApi = {
   accounts: { id: {
@@ -581,23 +617,40 @@ const loadGisScript = (): Promise<boolean> => {
   return gisScript;
 };
 
+const randomHex = (bytes = 32): string =>
+  [...crypto.getRandomValues(new Uint8Array(bytes))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+const sha256Hex = async (text: string): Promise<string> => {
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
 function GoogleLoginButton({ inviteCode, onError, onInfo }: {
   inviteCode: string;
   onError: (msg: string) => void; onInfo: (msg: string) => void;
 }) {
-  const { googleLogin } = useAuth();
+  const { googleLogin, googleLoginForApp, exchangeGoogleAppCode } = useAuth();
   const holder = useRef<HTMLDivElement>(null);
   const [config, setConfig] = useState<GoogleConfig | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [needsTotp, setNeedsTotp] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
+  const returnRef = useRef<{ code: string; verifier: string } | null>(null);
+  const isNative = Capacitor.isNativePlatform();
+  // Web abierta desde la APK: trae state+challenge en el fragmento.
+  const appRequest = isNative
+    ? null : googleAppRequestFromHash(window.location.hash);
   const inviteRef = useRef(inviteCode);
-  inviteRef.current = inviteCode;
+  inviteRef.current = inviteCode || appRequest?.inviteCode || "";
 
   useEffect(() => {
     let alive = true;
     void (async () => {
       // ¿Está activado de verdad? Se pregunta a /health del servidor
-      // propio (googleLogin + googleClientId público, sin sesión:
-      // antes de entrar no hay sesión que preguntar). Si no contesta
-      // o dice que no, el botón simplemente no aparece.
+      // propio (googleLogin + googleClientId público, sin sesión).
+      // Si no contesta o dice que no, el botón no aparece.
       try {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 90_000);
@@ -612,11 +665,65 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
     return () => { alive = false; };
   }, []);
 
-  const show = shouldShowGoogleButton({
-    config, isNative: Capacitor.isNativePlatform() });
+  const show = shouldShowGoogleButton({ config, isNative });
 
+  // Vuelta a la APK: el enlace finanzas://google-auth dejó el código
+  // guardado (ota-native) y aquí se canjea con el verificador que
+  // nunca salió de la app.
   useEffect(() => {
-    if (!show || !config?.clientId || !holder.current) return;
+    if (!isNative) return;
+    let pending: { verifier?: string; state?: string; at?: number } = {};
+    let ret: { code?: string; state?: string } = {};
+    try {
+      pending = JSON.parse(
+        window.localStorage.getItem(GOOGLE_APP_PENDING_KEY) ?? "{}") as typeof pending;
+      ret = JSON.parse(
+        window.localStorage.getItem(GOOGLE_APP_RETURN_KEY) ?? "{}") as typeof ret;
+    } catch { return; }
+    if (!pending.verifier || !pending.state || !ret.code
+        || ret.state !== pending.state
+        || Date.now() - (pending.at ?? 0) > 10 * 60_000) {
+      // Vuelta caducada o que no es de este intento: limpiar para no
+      // reintentar en cada apertura.
+      if (ret.code) {
+        try {
+          window.localStorage.removeItem(GOOGLE_APP_PENDING_KEY);
+          window.localStorage.removeItem(GOOGLE_APP_RETURN_KEY);
+        } catch { /* nada */ }
+      }
+      return;
+    }
+    returnRef.current = { code: ret.code, verifier: pending.verifier };
+    onInfo("Entrando con Google…");
+    void exchangeGoogleAppCode(ret.code, pending.verifier)
+      .then((ask) => {
+        if (ask.needsTwoFactor) {
+          setNeedsTotp(true);
+          onInfo("Tu cuenta tiene verificación en dos pasos: escribe tu código para terminar de entrar.");
+          return;
+        }
+        try {
+          window.localStorage.removeItem(GOOGLE_APP_PENDING_KEY);
+          window.localStorage.removeItem(GOOGLE_APP_RETURN_KEY);
+        } catch { /* nada */ }
+        void Browser.close().catch(() => undefined);
+      })
+      .catch((e: unknown) => {
+        try {
+          window.localStorage.removeItem(GOOGLE_APP_PENDING_KEY);
+          window.localStorage.removeItem(GOOGLE_APP_RETURN_KEY);
+        } catch { /* nada */ }
+        onError(googleErrorMessage(
+          e instanceof Error ? e.message : "",
+          e instanceof ApiError ? e.code : ""));
+      });
+    // Solo al montar: el canje es de un solo uso.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNative]);
+
+  // Web (directa o abierta desde la APK): botón oficial de Google.
+  useEffect(() => {
+    if (!show || isNative || !config?.clientId || !holder.current) return;
     let alive = true;
     void loadGisScript().then((ok) => {
       if (!alive || !holder.current) return;
@@ -634,6 +741,20 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
             return;
           }
           onInfo("Entrando con Google…");
+          if (appRequest) {
+            // Venimos de la APK: código de un solo uso y vuelta a la app.
+            void googleLoginForApp(
+              idToken, inviteRef.current, appRequest.challenge)
+              .then((appCode) => {
+                onInfo("Cuenta confirmada. Volviendo a la app…");
+                window.location.href =
+                  googleAppReturnUrl(appCode, appRequest.state);
+              })
+              .catch((e: unknown) => onError(googleErrorMessage(
+                e instanceof Error ? e.message : "",
+                e instanceof ApiError ? e.code : "")));
+            return;
+          }
           void googleLogin(idToken, inviteRef.current)
             .then((ask) => {
               if (ask.needsTwoFactor) {
@@ -656,9 +777,34 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [show, config?.clientId]);
+  }, [show, isNative, config?.clientId]);
 
   if (!show) return null;
+
+  const startNative = async () => {
+    setBusy(true);
+    try {
+      const verifier = randomHex(32);
+      const state = randomHex(16);
+      const challenge = await sha256Hex(verifier);
+      try {
+        window.localStorage.setItem(GOOGLE_APP_PENDING_KEY, JSON.stringify({
+          verifier, state, at: Date.now(),
+        }));
+        window.localStorage.removeItem(GOOGLE_APP_RETURN_KEY);
+      } catch { /* si no se guarda, el canje fallará con aviso */ }
+      onInfo("Te abro el navegador para entrar con Google y vuelves solo a la app.");
+      await Browser.open({
+        url: googleAppWebUrl({
+          state, challenge, inviteCode: inviteRef.current }),
+      });
+    } catch {
+      onError("No se ha podido abrir el navegador para entrar con Google. Entra con tu correo y contraseña.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="mt-4">
       <div className="mb-3 flex items-center gap-3 text-xs font-bold text-[var(--dim)]">
@@ -666,8 +812,58 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
         o entra con Google
         <span className="h-px flex-1 bg-[var(--border)]" />
       </div>
-      <div ref={holder} className="flex justify-center"
-        aria-label="Entrar con Google" />
+      {appRequest && (
+        <p role="status" className="mb-3 rounded-2xl bg-[#30d158]/16 px-4 py-3 text-center text-sm font-semibold">
+          Termina de entrar con Google y volverás solo a la app.
+        </p>
+      )}
+      {isNative ? (
+        <button type="button" disabled={busy}
+          onClick={() => void startNative()}
+          aria-label="Entrar con Google"
+          className="spring mx-auto flex w-full max-w-[400px] items-center justify-center gap-3 rounded-full border border-[var(--border)] bg-white px-4 py-3 text-base font-semibold text-[#1f1f1f] shadow-sm disabled:opacity-50">
+          <span aria-hidden="true" className="text-xl font-bold">
+            <span className="text-[#4285f4]">G</span>
+          </span>
+          {busy ? "Abriendo el navegador…" : "Continuar con Google"}
+        </button>
+      ) : (
+        <div ref={holder} className="flex justify-center"
+          aria-label="Entrar con Google" />
+      )}
+      {needsTotp && (
+        <div className="mt-3 space-y-2">
+          <label htmlFor="google-totp" className={labelCls}>
+            Código de verificación
+          </label>
+          <input id="google-totp" className={inputCls} value={totpCode}
+            autoComplete="one-time-code" maxLength={12}
+            onChange={(e) => setTotpCode(e.target.value)}
+            placeholder="Código de 6 números o de reserva" />
+          <button type="button" disabled={busy || !totpCode.trim()}
+            className="spring w-full rounded-2xl bg-[var(--accent)] py-3 font-bold text-white disabled:opacity-50"
+            onClick={() => {
+              const ret = returnRef.current;
+              if (!ret) return;
+              setBusy(true);
+              void exchangeGoogleAppCode(ret.code, ret.verifier, totpCode)
+                .then((ask) => {
+                  if (ask.needsTwoFactor) return;
+                  try {
+                    window.localStorage.removeItem(GOOGLE_APP_PENDING_KEY);
+                    window.localStorage.removeItem(GOOGLE_APP_RETURN_KEY);
+                  } catch { /* nada */ }
+                  void Browser.close().catch(() => undefined);
+                })
+                .catch((e: unknown) => onError(googleErrorMessage(
+                  e instanceof Error ? e.message : "",
+                  e instanceof ApiError ? e.code : "")))
+                .finally(() => setBusy(false));
+            }}>
+            Terminar de entrar
+          </button>
+        </div>
+      )}
       <p className="mt-2 text-center text-xs font-semibold text-[var(--dim)]">
         Si te han invitado, escribe antes el código de invitación:
         entrarás en el hogar de quien te invitó.</p>
