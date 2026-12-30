@@ -32,7 +32,7 @@ jobs:
           grep -q 'finanzas-server-axfi.onrender.com/actions' src/api.ts
           grep -q 'finanzas-server-axfi.onrender.com' build-client.mjs
           bun install --frozen-lockfile || bun install
-          bun run build
+          bun build-client.mjs
           rm -rf node_modules
           grep -Rq 'finanzas-server-axfi.onrender.com' www
           if grep -Rq 'https://finanzas-server.onrender.com' --exclude-dir=.git .; then echo 'Queda la URL antigua'; exit 1; fi
