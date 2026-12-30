@@ -16,9 +16,15 @@ import {
   isSessionExpiredAt, readSessionExpiry, sessionCookieMaxAge,
 } from "./fin101";
 import type { AccessLevel } from "./types";
+import { friendlyErrorMessage } from "./fin102";
 
 declare const __SERVER_URL__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
+declare const __GOOGLE_CLIENT_ID__: string | undefined;
+/** Client id web PÚBLICO de Google (no es secreto), fijado al
+ *  compilar con GOOGLE_CLIENT_ID; puede venir también del servidor. */
+export const GOOGLE_CLIENT_ID: string =
+  typeof __GOOGLE_CLIENT_ID__ === "string" ? __GOOGLE_CLIENT_ID__.trim() : "";
 
 export const SERVER_URL: string =
   typeof __SERVER_URL__ === "string" && __SERVER_URL__
@@ -26,7 +32,7 @@ export const SERVER_URL: string =
     : "https://finanzas-server-axfi.onrender.com/actions";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.1";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.2";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -224,7 +230,7 @@ const CREDENTIAL_ACTIONS = new Set([
   "changePassword", "setupTwoFactor", "enableTwoFactor",
   "disableTwoFactor", "deleteAccount",
   "logoutAllSessions", "regenerateRecoveryCodes",
-  "verifyEmailCode", "resendEmailVerification",
+  "verifyEmailCode", "resendEmailVerification", "changeEmail",
 ]);
 
 /**
@@ -317,9 +323,9 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
-      throw new ApiError("El servidor está tardando mucho en responder (puede estar despertando). Espera un poco y vuelve a intentarlo.");
+      throw new ApiError("Está tardando mucho en responder (puede estar abriendo). Espera un poco y vuelve a intentarlo.");
     }
-    throw new ApiError("No se ha podido conectar con el servidor. Comprueba tu conexión y vuelve a intentarlo en un momento.");
+    throw new ApiError("No se ha podido conectar. Comprueba tu conexión y vuelve a intentarlo en un momento.");
   } finally {
     window.clearTimeout(timer);
   }
@@ -339,23 +345,31 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
       throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, "session_expired");
     }
     if (response.status === 401 && serverMsg) {
-      throw new ApiError(serverMsg, 401, code || "invalid_credentials");
+      throw new ApiError(friendlyErrorMessage(serverMsg, serverMsg),
+        401, code || "invalid_credentials");
     }
     if (response.status === 404 || code === "unknown_action" || code === "not_found") {
       throw new ApiError(
         serverMsg && !/unknown|not found/i.test(serverMsg)
-          ? serverMsg
+          ? friendlyErrorMessage(serverMsg,
+              "Esta parte todavía no está lista. Inténtalo más tarde; tus datos están a salvo.")
           : "Esta parte todavía no está lista en el servidor. Inténtalo más tarde; tus datos están a salvo.",
         response.status, code || "unknown_action",
       );
     }
     if (isTransientStatus(response.status)) {
       throw new ApiError(
-        serverMsg ?? "El servidor está despertando o ha tenido un problema temporal. Tu sesión sigue guardada; vuelve a intentarlo en un momento.",
+        serverMsg ? friendlyErrorMessage(serverMsg,
+          "La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento.")
+          : "La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento.",
         response.status, code,
       );
     }
-    throw new ApiError(serverMsg ?? "No se ha podido completar. Revisa los datos y vuelve a intentarlo.", response.status, code);
+    throw new ApiError(serverMsg
+      ? friendlyErrorMessage(serverMsg,
+          "No se ha podido completar. Revisa los datos y vuelve a intentarlo.")
+      : "No se ha podido completar. Revisa los datos y vuelve a intentarlo.",
+      response.status, code);
   }
 
   const result = unwrap(body);
@@ -396,6 +410,7 @@ async function callTolerant<T>(
 }
 
 export const api = {
+  listHouseholds: () => callAction<unknown>("listHouseholds", {}),
   getDashboard: (args: { year?: number; forceSheetRefresh?: boolean } = {}) =>
     callAction<Dashboard>("getDashboard", { ...args }),
   addEntry: (args: { categoryId: number; amountCents: number; date: string;
@@ -404,10 +419,33 @@ export const api = {
       "addEntry", { ...args }),
   undoEntry: (args: { entryId: number }) =>
     callAction<{ entry: Dashboard["entries"][number] }>("undoEntry", { ...args }),
-  listEntries: (args: { limit?: number } = {}) =>
-    callAction<{ entries: Dashboard["entries"] }>("listEntries", { ...args }),
+  /** Historial completo 1.0.2: buscador + paginación, con
+   *  createdByName («quién apuntó») en cada apunte. */
+  listEntries: (args: { query?: string; limit?: number; offset?: number } = {}) =>
+    callAction<{ entries: Dashboard["entries"]; total?: number;
+      hasMore?: boolean }>("listEntries", { ...args }),
+  editEntry: (args: { entryId: number; categoryId?: number;
+    amountCents?: number; date?: string; note?: string }) =>
+    callAction<{ entry: Dashboard["entries"][number] }>(
+      "editEntry", { ...args, id: args.entryId }),
+  redoEntry: (args: { entryId: number }) =>
+    callAction<{ entry: Dashboard["entries"][number] }>(
+      "redoEntry", { ...args, id: args.entryId }),
+  restoreCategory: (args: { categoryId: number }) =>
+    callAction<{ ok: boolean; category?: Category; message?: string }>(
+      "restoreCategory", { ...args, id: args.categoryId }),
+  restoreBackup: (args: { backup: unknown; householdId?: number;
+    mode?: "replace" | "newHousehold"; confirmReplace?: boolean }) =>
+    callAction<{ ok: boolean; message?: string; complete?: boolean }>(
+      "restoreBackup", { ...args }),
+  /** Ajustes por usuario 1.0.2 (secciones visibles solo para ti);
+   *  si el servidor aún no la conoce, quien llama degrada con aviso. */
+  updateUserSettings: (args: { visibleSections?: Tab[];
+    currency?: FinSettings["currency"]; leisurePct?: number }) =>
+    callAction<{ settings: FinSettings }>("updateUserSettings", { ...args }),
   createCategory: (args: { name: string; kind: FinKind; group: string;
     color: string; icon: string; confirmInherited?: boolean;
+    budgetCents?: number | null;
     idempotencyKey?: string }) =>
     // Servidor 1.0.1: inheritExistingMoney. confirmInherited queda
     // como tolerancia (el servidor real lo ignora).
@@ -443,7 +481,8 @@ export const api = {
       message?: string; year?: number }>(
       "createNextYearSheet", "createSheetYearTab", { ...args }),
   updateCategory: (args: { id: number; name?: string; color?: string;
-    icon?: string; kind?: FinKind; group?: string }) =>
+    icon?: string; kind?: FinKind; group?: string;
+    budgetCents?: number | null }) =>
     callAction<{ ok: boolean }>("updateCategory", { ...args }),
   deleteCategory: (args: { id: number }) =>
     callAction<{ ok: boolean }>("deleteCategory", { ...args }),
@@ -463,7 +502,7 @@ export const api = {
     callAction<{ settings: FinSettings }>("updateFinSettings", { ...args }),
   sheetStatus: () => callAction<SheetStatus>("sheetStatus", {}),
   connectSheet: (args: { urlOrId: string; year?: number;
-    replace?: boolean }) =>
+    replace?: boolean; moveSheet?: boolean }) =>
     callAction<{ status: string; serviceEmail: string; message: string;
       replacing?: boolean }>(
       "connectSheet", { ...args }),
@@ -478,7 +517,7 @@ export const api = {
     // Servidor 1.0.1: copia completa siempre (complete + years);
     // allYears/includeEntries quedan como tolerancia ignorada.
     callAction<{ backup: string; complete?: boolean; scope?: string;
-      years?: number[] }>(
+      years?: number[]; message?: string }>(
       "exportFinanzas", { ...args }),
 };
 

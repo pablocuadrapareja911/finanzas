@@ -1,0 +1,11 @@
+--- .github/workflows/build-apk.yml	2026-12-30 13:46:17.555507762 +0000
++++ /tmp/extract/app/.github/workflows/build-apk.yml	2026-12-29 20:57:36.000000000 +0000
+@@ -197,7 +197,7 @@
+           node scripts/check-native-shell.mjs
+           test -f www/index.html
+           test -f www/manifest.webmanifest
+-          grep -q "finanzas-server-axfi.onrender.com" www/assets/*.js
++          grep -q "finanzas-server.onrender.com" www/assets/*.js
+           # Copia limpia: www/ puede llevar ota.json y ota/ commiteados
+           # (para servirlos tal cual); el paquete no se contiene a sí mismo.
+           rm -rf www-clean ota-out

@@ -144,8 +144,8 @@ export function sheetRowMessage(input: {
   sheetRow: number | null | undefined; warning?: string | null;
 }): string {
   const base = input.sheetRow
-    ? `Categoría creada: usa la fila ${input.sheetRow} («Otro» de ${input.group} / ${input.kindLabel}) de tu hoja, y sus apuntes irán a esa fila.`
-    : `Categoría creada solo en la app: en tu hoja no quedaba una fila «Otro» libre de ${input.group} / ${input.kindLabel}, así que sus apuntes no irán a la hoja hasta que le asignes una fila en Categorías.`;
+    ? `Categoría creada y puesta en tu hoja («Otro» de ${input.group} / ${input.kindLabel}): sus apuntes irán a tu hoja.`
+    : `Categoría creada solo en la app: en tu hoja no quedaba un sitio «Otro» libre de ${input.group} / ${input.kindLabel}, así que sus apuntes no irán a la hoja hasta que la pongas en tu hoja desde Categorías.`;
   return input.warning ? `${base} ${input.warning}` : base;
 }
 
@@ -303,7 +303,7 @@ export function buildClientExport(input: {
   for (const d of input.dashboards) for (const e of d.entries) byId.set(e.id, e);
   for (const e of input.entries) byId.set(e.id, e);
   return {
-    app: "Finanzas", exportVersion: "1.0.1",
+    app: "Finanzas", exportVersion: "1.0.2",
     exportedAt: input.exportedAt ?? new Date().toISOString(),
     scope: "all-available-years-and-entries",
     years,
@@ -342,7 +342,7 @@ export function registrationErrorMessage(
       + "(La primera cuenta de todas no necesita código.)";
   }
   if (code === "invalid_invite" || code === "invite_invalid") {
-    return "Ese código de invitación no vale o ha caducado. Pide uno nuevo a quien te invitó.";
+    return "Ese código no vale o ha caducado. Pide uno nuevo a quien te invitó.";
   }
   if (code === "email_not_verified" || code === "needs_email_verification") {
     return "Falta confirmar tu correo: te hemos mandado un código de 6 números. Escríbelo para terminar.";

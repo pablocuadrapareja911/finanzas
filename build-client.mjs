@@ -67,6 +67,11 @@ const result = await Bun.build({
     "process.env.NODE_ENV": JSON.stringify("production"),
     __SERVER_URL__: JSON.stringify(SERVER_URL),
     __APP_VERSION__: JSON.stringify(APP_VERSION),
+    // Client id web PÚBLICO de Google para «Entrar con Google»
+    // (no es secreto). Sin GOOGLE_CLIENT_ID al compilar, el botón
+    // solo saldrá si el servidor manda el client id en su respuesta.
+    __GOOGLE_CLIENT_ID__: JSON.stringify(
+      process.env.GOOGLE_CLIENT_ID?.trim() ?? ""),
   },
   naming: {
     asset: "assets/[name]-[hash].[ext]",

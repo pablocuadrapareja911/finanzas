@@ -21,10 +21,19 @@ import {
   type FormEvent, type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Capacitor } from "@capacitor/core";
 import {
-  ApiError, api, SERVER_ORIGIN, SESSION_EXPIRED_EVENT, callAction,
-  fileToBase64, getSessionToken, requestPersistentStorage, setSessionToken,
+  ApiError, api, GOOGLE_CLIENT_ID, SERVER_ORIGIN, SESSION_EXPIRED_EVENT,
+  callAction, fileToBase64, getSessionToken, requestPersistentStorage,
+  setSessionToken,
 } from "./api";
+import {
+  friendlyErrorMessage, googleErrorMessage, googleLoginArgs,
+  heirCandidate, INVALID_INVITE_MESSAGE, inviteExplanation,
+  inviteLevelLabel, leaveOwnerWarning, readGoogleConfig,
+  REGISTER_INVITE_EXPLANATION, REMEMBERED_LEVEL_EXPLANATION,
+  shouldShowGoogleButton, type GoogleConfig,
+} from "./fin102";
 import type {
   AccessLevel, Household, HouseholdMember, User,
 } from "./types";
@@ -304,6 +313,9 @@ type AuthState = {
     photo: PhotoPick | null, inviteCode?: string) => Promise<{
     needsEmailVerification: boolean;
   }>;
+  googleLogin: (idToken: string, inviteCode?: string) => Promise<{
+    needsTwoFactor: boolean; needsEmailVerification: boolean;
+  }>;
   logout: (msg?: string) => Promise<void>;
   setUser: (user: User) => void;
   clearNotice: () => void;
@@ -435,7 +447,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try { me = readUser(await callAction<unknown>("me", {})); } catch { me = null; }
     }
     if (!me) {
-      throw new Error("El servidor no ha devuelto tu cuenta. Vuelve a intentarlo en un momento.");
+      throw new Error("No se ha podido abrir tu cuenta. Vuelve a intentarlo en un momento.");
     }
     clearOfflineCache();
     setUser(me);
@@ -498,6 +510,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { needsEmailVerification: false };
   }, [finishAuth]);
 
+  const googleLogin = useCallback(async (
+    idToken: string, inviteCode?: string,
+  ) => {
+    const res = await callAction<unknown>(
+      "googleLogin", { ...googleLoginArgs(idToken, inviteCode) });
+    if (isRecord(res) && res.needsTwoFactor === true) {
+      return { needsTwoFactor: true, needsEmailVerification: false };
+    }
+    if (isRecord(res) && res.needsEmailVerification === true) {
+      return { needsTwoFactor: false, needsEmailVerification: true };
+    }
+    await finishAuth(res);
+    return { needsTwoFactor: false, needsEmailVerification: false };
+  }, [finishAuth]);
+
   const logout = useCallback(async (msg?: string) => {
     try { await callAction<unknown>("logout", {}); } catch { /* salimos igual */ }
     signOutLocal(msg ?? "Has cerrado sesión. Hasta luego.");
@@ -505,7 +532,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      status, user, notice, login, register, logout, setUser, retrySession,
+      status, user, notice, login, register, googleLogin, logout,
+      setUser, retrySession,
       completeAuth: finishAuth,
       clearNotice: () => setNotice(""),
     }}>
@@ -518,6 +546,134 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 const inputCls = "w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3.5 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]";
 const labelCls = "mb-1.5 block text-sm font-bold";
+
+// ---------- Entrar con Google (Google Identity Services) ----------
+// Solo en web y solo si está activado de verdad: la app tiene que
+// decir googleLogin:true en /health y tiene que haber un client id
+// web público (googleClientId de /health o constante de build).
+// Sin eso NO se enseña ningún botón. En la carcasa Android GIS web
+// no funciona de forma fiable (origen capacitor://), así que allí
+// tampoco se enseña: se entra con correo, sin fingir.
+type GisCredential = { credential?: string };
+type GisApi = {
+  accounts: { id: {
+    initialize: (cfg: {
+      client_id: string; callback: (r: GisCredential) => void;
+      ux_mode?: string;
+    }) => void;
+    renderButton: (el: HTMLElement, cfg: Record<string, unknown>) => void;
+  } };
+};
+const gis = (): GisApi | null =>
+  (window as unknown as { google?: GisApi }).google ?? null;
+
+let gisScript: Promise<boolean> | null = null;
+const loadGisScript = (): Promise<boolean> => {
+  if (gis()) return Promise.resolve(true);
+  gisScript ??= new Promise<boolean>((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => resolve(Boolean(gis()));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+  return gisScript;
+};
+
+function GoogleLoginButton({ inviteCode, onError, onInfo }: {
+  inviteCode: string;
+  onError: (msg: string) => void; onInfo: (msg: string) => void;
+}) {
+  const { googleLogin } = useAuth();
+  const holder = useRef<HTMLDivElement>(null);
+  const [config, setConfig] = useState<GoogleConfig | null>(null);
+  const inviteRef = useRef(inviteCode);
+  inviteRef.current = inviteCode;
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      // ¿Está activado de verdad? Se pregunta a /health del servidor
+      // propio (googleLogin + googleClientId público, sin sesión:
+      // antes de entrar no hay sesión que preguntar). Si no contesta
+      // o dice que no, el botón simplemente no aparece.
+      try {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 90_000);
+        const res = await fetch(`${SERVER_ORIGIN}/health`,
+          { signal: controller.signal })
+          .finally(() => window.clearTimeout(timer));
+        if (!res.ok) return;
+        const body: unknown = await res.json().catch(() => null);
+        if (alive) setConfig(readGoogleConfig(body, GOOGLE_CLIENT_ID));
+      } catch { /* sin respuesta: no se enseña ningún botón */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  const show = shouldShowGoogleButton({
+    config, isNative: Capacitor.isNativePlatform() });
+
+  useEffect(() => {
+    if (!show || !config?.clientId || !holder.current) return;
+    let alive = true;
+    void loadGisScript().then((ok) => {
+      if (!alive || !holder.current) return;
+      if (!ok || !gis()) {
+        onError("No se ha podido cargar el botón de Google. Entra con tu correo y contraseña.");
+        return;
+      }
+      gis()!.accounts.id.initialize({
+        client_id: config.clientId!,
+        ux_mode: "popup",
+        callback: (response) => {
+          const idToken = response.credential ?? "";
+          if (!idToken) {
+            onError("Google no ha confirmado tu cuenta. Vuelve a intentarlo o entra con tu correo.");
+            return;
+          }
+          onInfo("Entrando con Google…");
+          void googleLogin(idToken, inviteRef.current)
+            .then((ask) => {
+              if (ask.needsTwoFactor) {
+                onInfo("Tu cuenta tiene verificación en dos pasos: entra con tu correo y contraseña para escribir el código.");
+              } else if (ask.needsEmailVerification) {
+                onInfo("Falta confirmar tu correo: entra con tu correo y contraseña y te mandamos el código.");
+              }
+            })
+            .catch((e: unknown) => onError(googleErrorMessage(
+              e instanceof Error ? e.message : "",
+              e instanceof ApiError ? e.code : "")));
+        },
+      });
+      holder.current.replaceChildren();
+      gis()!.accounts.id.renderButton(holder.current, {
+        type: "standard", theme: "outline", size: "large",
+        text: "continue_with", shape: "pill", locale: "es",
+        width: Math.min(400, holder.current.clientWidth || 320),
+      });
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [show, config?.clientId]);
+
+  if (!show) return null;
+  return (
+    <div className="mt-4">
+      <div className="mb-3 flex items-center gap-3 text-xs font-bold text-[var(--dim)]">
+        <span className="h-px flex-1 bg-[var(--border)]" />
+        o entra con Google
+        <span className="h-px flex-1 bg-[var(--border)]" />
+      </div>
+      <div ref={holder} className="flex justify-center"
+        aria-label="Entrar con Google" />
+      <p className="mt-2 text-center text-xs font-semibold text-[var(--dim)]">
+        Si te han invitado, escribe antes el código de invitación:
+        entrarás en el hogar de quien te invitó.</p>
+    </div>
+  );
+}
 
 type AuthMode = "login" | "register" | "forgot" | "reset" | "verifyEmail";
 
@@ -608,7 +764,7 @@ export function AuthScreen() {
         const res = await callAction<unknown>("requestPasswordReset", { email: cleanEmail });
         setMode("reset");
         setInfo(isRecord(res) && res.emailConfigured === false
-          ? "El envío de correos todavía no está configurado en el servidor, así que el código no te llegará. Avisa a Pablo para que lo active."
+          ? "El envío de correos todavía no está activado, así que el código no te llegará. Avisa a Pablo para que lo active."
           : "Si ese correo tiene cuenta, te llegará un código de 6 números para cambiar la contraseña (vale 15 minutos). Revisa también el correo no deseado.");
       } else {
         if (!code.trim()) throw new Error("Escribe el código que te ha llegado por correo.");
@@ -650,7 +806,7 @@ export function AuthScreen() {
 
   const titles: Record<AuthMode, { title: string; sub: string; button: string }> = {
     login: { title: "Hola otra vez", sub: "Entra para ver tu dinero de un vistazo.", button: "Entrar" },
-    register: { title: "Crea tu cuenta", sub: "Tu nombre, tu correo y una contraseña. Si te han invitado, pon también el código de invitación; luego te pediremos confirmar tu correo con un código.", button: "Crear cuenta" },
+    register: { title: "Crea tu cuenta", sub: "Tu nombre, tu correo y una contraseña. Si te han invitado, pon el código: entrarás en el hogar de quien te invitó.", button: "Crear cuenta" },
     forgot: { title: "¿Has olvidado tu contraseña?", sub: "Pon tu correo y te mandamos un código para cambiarla.", button: "Mandarme el código" },
     reset: { title: "Pon una contraseña nueva", sub: "Escribe el código que te ha llegado por correo y tu contraseña nueva.", button: "Cambiar contraseña" },
     verifyEmail: { title: "Confirma tu correo", sub: "Te hemos mandado un código de 6 números. Escríbelo aquí para entrar.", button: "Confirmar y entrar" },
@@ -676,7 +832,9 @@ export function AuthScreen() {
         {joinPending && (
           <p role="status" className="anim-rise mt-4 rounded-[22px] bg-[#0a84ff]/14 px-4 py-3 text-sm font-semibold">
             Tienes un código de invitación guardado (<strong>{joinPending}</strong>).
-            Entra o crea tu cuenta y luego únete al hogar desde «Cuenta».
+            Si creas tu cuenta con él, entras directamente en el hogar
+            de quien te invitó. Si ya tienes cuenta, entra y únete
+            desde «Cuenta».
           </p>
         )}
         {notice && !error && (
@@ -691,27 +849,31 @@ export function AuthScreen() {
             {mode === "register" && (
               <>
                 <div>
-                  <label htmlFor="auth-name" className={labelCls}>Tu nombre</label>
+                  <label htmlFor="auth-name" className={labelCls}>Tu nombre *</label>
                   <input id="auth-name" className={inputCls} value={name} autoComplete="name"
+                    required aria-required="true"
                     onChange={(e) => setName(e.target.value)} placeholder="Pablo" maxLength={60} />
                 </div>
                 <PhotoPicker name={name} photoUrl={null} onPick={setPhoto} label="Elegir foto de perfil" />
                 <div>
                   <label htmlFor="auth-invite" className={labelCls}>
-                    Código de invitación (si te han invitado)</label>
+                    Código de invitación * <span className="font-semibold">
+                    (obligatorio si te han invitado)</span></label>
                   <input id="auth-invite" className={`${inputCls} uppercase`}
                     value={inviteCode} autoComplete="off" maxLength={32}
+                    aria-required="true"
                     onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                    placeholder="Sin código solo si eres la primera cuenta" />
+                    placeholder="El código que te han pasado" />
                   <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                    El registro puede ser solo con invitación. La primera
-                    cuenta de todas no necesita código.</p>
+                    {REGISTER_INVITE_EXPLANATION} Solo la primera cuenta
+                    de todas puede crearse sin código.</p>
                 </div>
               </>
             )}
             <div>
-              <label htmlFor="auth-email" className={labelCls}>Correo electrónico</label>
+              <label htmlFor="auth-email" className={labelCls}>Correo electrónico *</label>
               <input id="auth-email" className={inputCls} type="email" inputMode="email"
+                required aria-required="true"
                 autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
                 placeholder="tu@correo.es" maxLength={120} />
             </div>
@@ -725,7 +887,7 @@ export function AuthScreen() {
             {mode !== "forgot" && mode !== "verifyEmail" && (
               <div>
                 <label htmlFor="auth-password" className={labelCls}>
-                  {mode === "reset" ? "Contraseña nueva" : "Contraseña"}
+                  {mode === "reset" ? "Contraseña nueva *" : "Contraseña *"}
                 </label>
                 <div className="relative">
                   <input id="auth-password" className={`${inputCls} pr-20`}
@@ -771,9 +933,14 @@ export function AuthScreen() {
             <button type="submit" disabled={busy}
               className="spring w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35 disabled:opacity-50"
               aria-label={t.button}>
-              {busy ? "Un momento… (el servidor puede estar despertando)" : t.button}
+              {busy ? "Un momento… (puede tardar en abrir la primera vez)" : t.button}
             </button>
           </form>
+          {(mode === "login" || mode === "register") && (
+            <GoogleLoginButton inviteCode={inviteCode}
+              onError={(msg) => { setInfo(""); setError(msg); }}
+              onInfo={(msg) => { setError(""); setInfo(msg); }} />
+          )}
 
           {mode === "verifyEmail" && (
             <button type="button" disabled={resending}
@@ -843,8 +1010,8 @@ export function SessionUnreachable() {
           className="mx-auto rounded-[20px] shadow-lg" draggable={false} />
         <p role="status" className="mt-4 font-bold">Tu sesión sigue guardada</p>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Ahora mismo no se puede hablar con el servidor (puede estar
-          despertando). No tienes que entrar otra vez: espera un poco
+          Ahora mismo no se puede conectar (puede estar abriendo la
+          primera vez). No tienes que entrar otra vez: espera un poco
           y reinténtalo.
         </p>
         <button type="button" onClick={retrySession}
@@ -863,7 +1030,7 @@ export function AuthLoading() {
         <img src="./icons/icon-192.png" alt="" width={72} height={72}
           className="mx-auto rounded-[20px] shadow-lg" draggable={false} />
         <p role="status" className="mt-4 font-bold">Abriendo tus finanzas…</p>
-        <p className="mt-1 text-sm text-[var(--dim)]">Si el servidor estaba dormido, puede tardar un poco.</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">La primera vez puede tardar un poco en abrir.</p>
       </div>
     </div>
   );
@@ -911,6 +1078,15 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const [inviteCode, setInviteCode] = useState("");
   const [inviteJoinUrl, setInviteJoinUrl] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteLevel, setInviteLevel] =
+    useState<"editor" | "viewer">("editor");
+  const [inviteOneUse, setInviteOneUse] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
+  const [newEmailPw, setNewEmailPw] = useState("");
+  const [confirmNewEmail, setConfirmNewEmail] = useState(false);
+  const [emailChangeBusy, setEmailChangeBusy] = useState(false);
+  const [emailChangeMsg, setEmailChangeMsg] = useState("");
+  const [emailChangeError, setEmailChangeError] = useState("");
   const [joinCode, setJoinCode] = useState(() => pendingJoinCode());
   const [joinBusy, setJoinBusy] = useState(false);
   const [houseMsg, setHouseMsg] = useState("");
@@ -1054,7 +1230,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       const res = await callAction<unknown>("setupTwoFactor", { password: twoFactorPw });
       const secret = isRecord(res) ? str(res.secret) : null;
       const url = isRecord(res) ? str(res.otpauthUrl) : null;
-      if (!secret) throw new Error("El servidor no ha devuelto la clave de activación.");
+      if (!secret) throw new Error("No se ha podido crear la clave de activación. Vuelve a intentarlo.");
       setTotpSecret(secret);
       setTotpUrl(url ?? "");
       setTwoFactorMsg("Añade la clave a tu app de códigos (Google Authenticator, 1Password…) y escribe abajo el código de 6 números que te enseñe. La clave caduca en 15 minutos.");
@@ -1166,6 +1342,50 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     }
   };
 
+  const changeEmail = async () => {
+    setEmailChangeMsg("");
+    setEmailChangeError("");
+    const clean = newEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setEmailChangeError("Ese correo no parece válido. Revísalo, por favor.");
+      return;
+    }
+    if (clean.toLowerCase() === user.email.toLowerCase()) {
+      setEmailChangeError("Ese ya es tu correo.");
+      return;
+    }
+    if (!newEmailPw) {
+      setEmailChangeError("Escribe tu contraseña para confirmar el cambio.");
+      return;
+    }
+    if (!confirmNewEmail) { setConfirmNewEmail(true); return; }
+    setEmailChangeBusy(true);
+    try {
+      const res = await callAction<unknown>("changeEmail", {
+        newEmail: clean, email: clean,
+        password: newEmailPw, currentPassword: newEmailPw,
+      });
+      const updated = readUser(res);
+      setUser(updated ?? { ...user, email: clean, emailVerified: false });
+      setNewEmail("");
+      setNewEmailPw("");
+      setConfirmNewEmail(false);
+      setEmailChangeMsg(
+        `Correo cambiado a ${clean}. A partir de ahora entra con ese correo`
+        + (isRecord(res) && res.needsEmailVerification === true
+          ? "; te hemos mandado un código para confirmarlo."
+          : "."));
+    } catch (e) {
+      setEmailChangeError(e instanceof ApiError
+        && (e.code === "unknown_action" || e.status === 404)
+        ? "Cambiar el correo todavía no está listo. Tu correo sigue siendo el de arriba."
+        : friendlyErrorMessage(e instanceof Error ? e.message : "",
+            "No se ha podido cambiar el correo. Revisa tu contraseña y vuelve a intentarlo."));
+    } finally {
+      setEmailChangeBusy(false);
+    }
+  };
+
   const resendMyEmailCode = async () => {
     setEmailVerifyMsg("");
     setEmailVerifyError("");
@@ -1252,13 +1472,31 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     setHouseError("");
     setInviteBusy(true);
     try {
-      const res = await callWithFallback("getInviteCode", { rotate }, "createInvite", {});
+      // 1.0.2: createInvite {level} devuelve código de un solo uso
+      // para entrar en este hogar con ese nivel.
+      let res: unknown;
+      let oneUse = true;
+      try {
+        res = await callAction<unknown>(
+          "createInvite", { level: inviteLevel, rotate });
+      } catch (e) {
+        if (e instanceof ApiError
+          && (e.code === "unknown_action" || e.status === 404)) {
+          // Degradación: código de antes, sin prometer nivel ni
+          // un solo uso (se avisa abajo).
+          oneUse = false;
+          res = await callAction<unknown>("getInviteCode", { rotate });
+        } else throw e;
+      }
       const invite = readInvite(res);
-      if (!invite.code) throw new Error("El servidor no ha devuelto el código de invitación.");
+      if (!invite.code) throw new Error("No se ha podido crear el código de invitación. Vuelve a intentarlo.");
       setInviteCode(invite.code);
       setInviteJoinUrl(invite.joinUrl ?? "");
       setInviteExpiresAt(invite.expiresAt);
-      setHouseMsg(rotate ? "Código nuevo creado: el anterior ya no vale." : "Comparte este código con quien quieras que vea este hogar.");
+      setInviteOneUse(oneUse);
+      setHouseMsg(oneUse
+        ? `Código de un solo uso creado en «${inviteLevelLabel(inviteLevel).toLowerCase()}»: quien lo use entrará en este hogar con ese nivel y el código dejará de valer.`
+        : "Código creado. Ojo: todavía no se puede fijar el nivel al invitar ni que sea de un solo uso; revisa el nivel de quien entre en la lista de arriba.");
     } catch (e) {
       setHouseError(errText(e, "No se ha podido crear el código."));
     } finally {
@@ -1275,7 +1513,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     const expiry = inviteExpiresAt
       ? `\nVale hasta el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.`
       : "";
-    const text = `Únete a mi hogar en Finanzas con este código: ${inviteCode}\n${inviteLink}${expiry}`;
+    const text = `Únete a mi hogar en Finanzas con este código: ${inviteCode}\n${inviteLink}${expiry}`
+      + (inviteOneUse
+        ? `\nEntrarás en «${inviteLevelLabel(inviteLevel).toLowerCase()}» y el código es de un solo uso.`
+        : "");
     if (navigator.share) {
       try { await navigator.share({ title: "Finanzas", text }); return; }
       catch { /* si cancela, ofrecemos copiar */ }
@@ -1301,7 +1542,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         ? `Ya estás en «${active.name}». Ahora veis las mismas finanzas. Tu hogar de antes sigue arriba, en «Tus hogares».`
         : "Ya estás en el hogar. Ahora veis las mismas finanzas.");
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido unir al hogar con ese código."));
+      setHouseError(e instanceof ApiError
+        && (e.code === "invalid_invite" || /invitaci|código/i.test(e.message))
+        ? `${INVALID_INVITE_MESSAGE}. Pide uno nuevo a quien te invitó.`
+        : errText(e, "No se ha podido unir al hogar con ese código."));
     } finally {
       setJoinBusy(false);
     }
@@ -1394,6 +1638,35 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           <div>
             <span className={labelCls}>Correo electrónico</span>
             <p className="rounded-2xl bg-[var(--surface-2)] px-4 py-3.5 font-semibold">{user.email}</p>
+            <div className="mt-3 space-y-2">
+              <label htmlFor="new-email" className={labelCls}>
+                Cambiar correo</label>
+              <input id="new-email" className={inputCls} type="email"
+                inputMode="email" autoComplete="email" value={newEmail}
+                onChange={(e) => { setNewEmail(e.target.value); setConfirmNewEmail(false); }}
+                placeholder="tu-nuevo@correo.es" maxLength={120} />
+              <label htmlFor="new-email-password" className={labelCls}>
+                Tu contraseña para confirmar</label>
+              <input id="new-email-password" className={inputCls}
+                type="password" autoComplete="current-password"
+                value={newEmailPw}
+                onChange={(e) => setNewEmailPw(e.target.value)} />
+              {confirmNewEmail && (
+                <p role="alert" className="rounded-2xl bg-[#ff9f0a]/14 px-4 py-3 text-sm font-semibold">
+                  ¿Seguro? Tu correo pasará a ser {newEmail.trim()} y
+                  entrarás con él. El de ahora ({user.email}) dejará de
+                  servir para entrar.</p>
+              )}
+              {emailChangeMsg && <p role="status" className={msgCls}>{emailChangeMsg}</p>}
+              {emailChangeError && <p role="alert" className={errCls}>{emailChangeError}</p>}
+              <button type="button" disabled={emailChangeBusy}
+                onClick={() => void changeEmail()}
+                className="spring w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold disabled:opacity-50"
+                aria-label="Cambiar mi correo">
+                {emailChangeBusy ? "Cambiando…"
+                  : confirmNewEmail ? "Sí, cambiar mi correo"
+                  : "Cambiar correo"}</button>
+            </div>
           </div>
         </div>
         {profileMsg && <p role="status" className={msgCls}>{profileMsg}</p>}
@@ -1670,7 +1943,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Se borra tu cuenta y sales de todos tus hogares. Si un hogar se queda sin nadie,
             se borra entero con sus finanzas; si queda alguien, el hogar sigue con esa persona.
-            Esto no se puede deshacer.
+            {isOwner && household
+              ? ` En «${household.name}» eres quien lo creó: ${heirCandidate(household.members, household.ownerId) ? `${heirCandidate(household.members, household.ownerId)!.name} pasará a ser la persona dueña.` : "no queda nadie más, así que podrá borrarse con sus finanzas."}`
+              : ""}
+            {" "}Esto no se puede deshacer.
           </p>
           {!confirmDelete ? (
             <button type="button" onClick={() => setConfirmDelete(true)}
@@ -1748,7 +2024,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
               Niveles: «puede apuntar» apunta y deshace lo suyo;
               «solo mirar» lo ve todo pero no apunta ni borra.
-              {isOwner ? " Como dueño, puedes cambiar el nivel de cada persona." : ""}</p>
+              {isOwner ? " Como dueño, puedes cambiar el nivel de cada persona." : ""}
+              {" "}{REMEMBERED_LEVEL_EXPLANATION}</p>
             <ul className="mt-2 space-y-2">
               {household.members.length === 0 && (
                 <li className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
@@ -1876,11 +2153,31 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
               Pídele el código si quieres que entre alguien más.
             </p>
           ) : !inviteCode ? (
-            <button type="button" disabled={inviteBusy} onClick={() => void createInvite(false)}
-              className="spring mt-3 w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
-              aria-label="Crear código de invitación">
-              {inviteBusy ? "Creando código…" : "Crear código de invitación"}
-            </button>
+            <div className="mt-3 space-y-3">
+              <span className={labelCls}>
+                ¿Con qué nivel entrará en este hogar?</span>
+              <div className="grid grid-cols-2 gap-2" role="group"
+                aria-label="Nivel de la invitación">
+                {(["editor", "viewer"] as const).map((level) => (
+                  <button key={level} type="button"
+                    aria-pressed={inviteLevel === level}
+                    onClick={() => setInviteLevel(level)}
+                    className="spring rounded-2xl py-3 font-extrabold"
+                    style={inviteLevel === level
+                      ? { background: "#6366f1", color: "#fff" }
+                      : { background: "var(--surface-2)" }}>
+                    {inviteLevelLabel(level)}</button>
+                ))}
+              </div>
+              <p className="text-sm font-semibold text-[var(--dim)]">
+                {inviteExplanation(inviteLevel)}</p>
+              <button type="button" disabled={inviteBusy} onClick={() => void createInvite(false)}
+                className="spring w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
+                aria-label="Crear código de invitación">
+                {inviteBusy ? "Creando código…"
+                  : `Crear código «${inviteLevelLabel(inviteLevel).toLowerCase()}» (un solo uso)`}
+              </button>
+            </div>
           ) : (
             <div className="anim-rise mt-3">
               <p className="rounded-2xl bg-[var(--surface-2)] px-4 py-4 text-center text-2xl font-black tracking-[0.2em]"
@@ -1904,9 +2201,12 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                 Enlace para compartir: <span className="break-all font-semibold">{inviteLink}</span>
               </p>
               <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+                {inviteOneUse
+                  ? `Código de un solo uso en «${inviteLevelLabel(inviteLevel).toLowerCase()}»: en cuanto alguien lo use, deja de valer. `
+                  : ""}
                 {inviteExpiresAt
-                  ? `El código caduca el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })} (vale 7 días). Si alguien sale del hogar o lo echas, el código cambia solo.`
-                  : "El código vale 7 días. Si alguien sale del hogar o lo echas, el código cambia solo."}
+                  ? `Caduca el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.`
+                  : "Si caduca o ya se usó, crea uno nuevo."}
               </p>
               <button type="button" disabled={inviteBusy} onClick={() => void createInvite(true)}
                 className="spring mt-2 w-full py-1 text-sm font-bold text-[var(--accent)] disabled:opacity-50"
@@ -1921,11 +2221,15 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           <h3 className="font-extrabold">Unirse a otro hogar</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
             Si te han pasado un código, escríbelo aquí. Pasarás a ver las finanzas de
-            ese hogar, y tu hogar de antes seguirá en la lista de arriba.
+            ese hogar, con el nivel que te hayan dado, y tu hogar de
+            antes seguirá en la lista de arriba. El código es de un
+            solo uso.
           </p>
           <div className="mt-3 flex gap-2">
-            <label htmlFor="join-code" className="sr-only">Código de invitación</label>
+            <label htmlFor="join-code" className="sr-only">
+              Código de invitación (obligatorio)</label>
             <input id="join-code" className={`${inputCls} uppercase`} value={joinCode}
+              required aria-required="true"
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
               placeholder="CÓDIGO" autoComplete="off" maxLength={32} />
             <button type="button" disabled={joinBusy} onClick={() => void joinHousehold()}
@@ -1950,10 +2254,14 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             ) : (
               <div className="anim-rise rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
                 <p className="text-sm font-semibold">
-                  Si sales, dejarás de ver las finanzas de este hogar. Las finanzas
-                  se quedan con el hogar, y su código de invitación
-                  cambiarán solos. Si tienes otro hogar, volverás a él; si no, te creamos uno
-                  nuevo solo para ti.
+                  {isOwner
+                    ? leaveOwnerWarning({
+                        householdName: household.name,
+                        heir: heirCandidate(
+                          household.members, household.ownerId) })
+                    : "Si sales, dejarás de ver las finanzas de este hogar. Las finanzas se quedan con el hogar."}
+                  {" "}Si tienes otro hogar, volverás a él; si no, te
+                  creamos uno nuevo solo para ti. {REMEMBERED_LEVEL_EXPLANATION}
                 </p>
                 <div className="mt-3 flex gap-2">
                   <button type="button" disabled={leaveBusy} onClick={() => void leaveHousehold()}

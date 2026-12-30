@@ -28,3 +28,10 @@ commit de `src/` + `www/` y push a `main` del repo `finanzas`
 La APK se firma con un keystore propio de Finanzas (ver INFORME.md);
 sin los secretos en GitHub, web+OTA salen igual y la APK firmada se
 adjunta a mano, como la 1.0.4 de Suscripciones.
+
+## 1.0.2
+
+20 mejoras de simulación de usuarios + «Entrar con Google» (GIS,
+solo web y solo si está activado de verdad). Contrato, degradaciones
+y configuración de Google que falta: `CONTRATO-1.0.2-CLIENTE.md`.
+OTA sobre la carcasa 1.0.1, sin APK nueva.

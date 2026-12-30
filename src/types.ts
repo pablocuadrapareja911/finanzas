@@ -37,6 +37,8 @@ export type Entry = {
   categoryIcon?: string; categoryGroup?: string;
   /** Servidor 1.0.1: autor del apunte (deshacer solo autor/dueño). */
   createdBy?: number | string | null;
+  /** Servidor 1.0.2: quién apuntó, para enseñarlo en el historial. */
+  createdByName?: string | null;
   status?: string | null; undoStatus?: string | null;
   authorId?: number | string | null; userId?: number | string | null;
   createdById?: number | string | null; authorName?: string | null;
@@ -45,9 +47,12 @@ export type Entry = {
 export type Goal = {
   id: number; name: string; color: string; icon: string;
   targetCents: number; savedCents: number; deadline: string | null;
+  achieved?: boolean; completed?: boolean;
 };
 export type FinSettings = {
   currency: Currency; leisurePct: number; visibleSections: Tab[];
+  /** 1.0.2: "user" si la personalización es por persona. */
+  scope?: "user" | "household" | string | null;
 };
 export type SheetStatus = {
   configured: boolean; serviceEmail: string | null; connected: boolean;
@@ -55,6 +60,13 @@ export type SheetStatus = {
   /** Servidor 1.0.1. */
   pendingExpiresAt?: number | null; connectedByUserId?: number | null;
   canDisconnect?: boolean;
+  /** 1.0.2: esa hoja estaba en otro hogar / conexión a medias. */
+  otherHouseholdName?: string | null;
+  previousHouseholdName?: string | null;
+  /** Servidor 1.0.2: tu hoja conectada en otro de tus hogares. */
+  connectedElsewhere?: { householdId: number;
+    householdName: string } | null;
+  pendingCancelled?: boolean;
   years?: number[]; availableYears?: number[];
   missingYear?: number | null; missingYearTab?: number | boolean | null;
   nextYear?: number | null;
@@ -66,6 +78,8 @@ export type SheetError = {
 };
 export type Dashboard = {
   mode: "local" | "sheet"; year: number; householdId: number;
+  /** 1.0.2: nombre del hogar visible en Inicio. */
+  householdName?: string | null; name?: string | null;
   settings: FinSettings; categories: Category[]; months: MonthData[];
   summary: Summary; goals: Goal[]; entries: Entry[];
   sheet: SheetStatus; warnings: string[];
