@@ -1669,6 +1669,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
   const [sheetUrl, setSheetUrl] = useState("");
   const [sheetCode, setSheetCode] = useState("");
   const [sheetMsg, setSheetMsg] = useState("");
+  const [sheetPendingLocal, setSheetPendingLocal] = useState(false);
   const [confirmSheet, setConfirmSheet] = useState<"connect" | "disconnect" | null>(null);
   const [goalName, setGoalName] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
@@ -1679,16 +1680,25 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
       // (moveSheet; replace es sustituir la hoja de ESTE hogar).
       moveSheet: Boolean(sheetOtherHouseholdName(data.sheet)) || undefined }),
     onSuccess: (res) => {
+      setSheetPendingLocal(res.status === "pending");
       setSheetMsg(sheetResultMessage(res,
         "Hoja conectada: la app ya enseña los números de tu hoja ✓"));
       void invalidate();
     },
-    onError: (e) => setSheetMsg(friendlyErrorMessage(
-      e instanceof Error ? e.message : "", "No se ha podido conectar la hoja")),
+    onError: (e) => {
+      // 1.0.4 (caso Pablo): si conectar falla NO se enseña la caja
+      // del código como si la pestaña ya existiera en su hoja.
+      setSheetPendingLocal(false);
+      void invalidate();
+      setSheetMsg(friendlyErrorMessage(
+        e instanceof Error ? e.message : "",
+        "No se ha podido conectar la hoja. Comprueba que la compartiste como Editor con el correo de arriba y vuelve a intentarlo."));
+    },
   });
   const verify = useMutation({
     mutationFn: () => api.verifySheetConnection({ code: sheetCode.trim() }),
     onSuccess: (res) => {
+      setSheetPendingLocal(false);
       setSheetMsg(sheetResultMessage(res, "Hoja conectada ✓"));
       setSheetCode(""); void invalidate();
     },
@@ -1924,7 +1934,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
               className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white disabled:opacity-50"
               style={{ background: "#059669" }}>
               {connect.isPending ? "Conectando…" : "Conectar mi hoja"}</button>
-            {(sheet.pending || sheetMsg) && (
+            {(sheet.pending || sheetPendingLocal) && (
               <div className="space-y-3 rounded-[22px] bg-[var(--surface-2)] p-4">
                 <p className="font-semibold">
                   En tu hoja ha aparecido una pestaña nueva,

@@ -34,7 +34,8 @@ import {
   heirCandidate, INVALID_INVITE_MESSAGE, inviteExplanation,
   inviteLevelLabel, leaveOwnerWarning, readGoogleConfig,
   REGISTER_INVITE_EXPLANATION, REMEMBERED_LEVEL_EXPLANATION,
-  shouldShowGoogleButton, type GoogleConfig,
+  shouldShowGoogleButton, initialGoogleConfig, GOOGLE_CONFIG_CACHE_KEY,
+  type GoogleConfig,
 } from "./fin102";
 import type {
   AccessLevel, Household, HouseholdMember, User,
@@ -633,7 +634,12 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
 }) {
   const { googleLogin, googleLoginForApp, exchangeGoogleAppCode } = useAuth();
   const holder = useRef<HTMLDivElement>(null);
-  const [config, setConfig] = useState<GoogleConfig | null>(null);
+  const [config, setConfig] = useState<GoogleConfig | null>(() => {
+    try {
+      return initialGoogleConfig(
+        window.localStorage.getItem(GOOGLE_CONFIG_CACHE_KEY), GOOGLE_CLIENT_ID);
+    } catch { return initialGoogleConfig(null, GOOGLE_CLIENT_ID); }
+  });
   const [busy, setBusy] = useState(false);
   const [needsTotp, setNeedsTotp] = useState(false);
   const [totpCode, setTotpCode] = useState("");
@@ -659,7 +665,14 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
           .finally(() => window.clearTimeout(timer));
         if (!res.ok) return;
         const body: unknown = await res.json().catch(() => null);
-        if (alive) setConfig(readGoogleConfig(body, GOOGLE_CLIENT_ID));
+        if (alive) {
+          const next = readGoogleConfig(body, GOOGLE_CLIENT_ID);
+          setConfig(next);
+          try {
+            window.localStorage.setItem(
+              GOOGLE_CONFIG_CACHE_KEY, JSON.stringify(next));
+          } catch { /* nada */ }
+        }
       } catch { /* sin respuesta: no se enseña ningún botón */ }
     })();
     return () => { alive = false; };

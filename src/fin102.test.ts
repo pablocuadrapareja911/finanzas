@@ -12,6 +12,7 @@ import {
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
   quickCategories, readGoogleConfig, searchCategories, searchEntries,
   sheetOtherHouseholdName, sheetResultMessage, shouldShowGoogleButton,
+  initialGoogleConfig,
   validateAmountText,
   validateCategoryDraft, validateGoalDraft, validateGoalMoveText,
   VIEWER_NO_EXPORT_MESSAGE,
@@ -308,7 +309,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.3");
+    expect(pkg.version).toBe("1.0.4");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as
@@ -348,5 +349,23 @@ describe("reconciliación cliente↔servidor 1.0.2 (QA)", () => {
     const app = src("App.tsx");
     expect(app).toContain("budgetCents: cents,");
     expect(src("api.ts")).toContain("budgetCents?: number | null");
+  });
+});
+
+describe("1.0.4 caso Pablo: conectar hoja y Google al instante", () => {
+  test("«Error interno de la app» nunca se enseña tal cual", () => {
+    const m = friendlyErrorMessage("Error interno del servidor.",
+      "No se ha podido conectar la hoja. Comprueba que la compartiste como Editor.");
+    expect(m).toContain("Editor");
+    expect(m).not.toContain("interno");
+  });
+  test("Google se pinta al instante con client id público o caché", () => {
+    expect(initialGoogleConfig(null, "id-publico"))
+      .toEqual({ enabled: true, clientId: "id-publico" });
+    expect(initialGoogleConfig(
+      JSON.stringify({ enabled: false, clientId: "x" }), "id-publico")?.enabled)
+      .toBe(false);
+    expect(shouldShowGoogleButton({
+      config: initialGoogleConfig(null, "id-publico"), isNative: true })).toBe(true);
   });
 });

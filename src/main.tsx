@@ -33,6 +33,12 @@ if (!rootEl) {
   throw new Error("Falta el elemento raíz de la app");
 }
 
+// Despierta el servidor por detrás mientras pinta lo guardado.
+try {
+  void fetch("https://finanzas-server-axfi.onrender.com/health",
+    { cache: "no-store" }).catch(() => undefined);
+} catch { /* nada */ }
+
 createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

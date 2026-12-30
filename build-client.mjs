@@ -71,7 +71,8 @@ const result = await Bun.build({
     // (no es secreto). Sin GOOGLE_CLIENT_ID al compilar, el botón
     // solo saldrá si el servidor manda el client id en su respuesta.
     __GOOGLE_CLIENT_ID__: JSON.stringify(
-      process.env.GOOGLE_CLIENT_ID?.trim() ?? ""),
+      process.env.GOOGLE_CLIENT_ID?.trim()
+        || "67806377558-63fffmikc33pdla54vaia62vv7p52qak.apps.googleusercontent.com"),
   },
   naming: {
     asset: "assets/[name]-[hash].[ext]",

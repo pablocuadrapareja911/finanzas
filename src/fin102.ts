@@ -100,7 +100,7 @@ export function friendlyErrorMessage(
     }
     return fallback;
   }
-  if (/unknown action|not found|internal|error 5\d\d|failed|unauthorized|forbidden/i.test(msg)) {
+  if (/unknown action|not found|internal|interno|error 5\d\d|failed|unauthorized|forbidden/i.test(msg)) {
     return fallback;
   }
   return msg
@@ -507,6 +507,24 @@ export function readGoogleConfig(
     ?? strOrNull(r.google_client_id) ?? strOrNull(r.clientId))
     .find((v) => v !== null) ?? strOrNull(buildClientId);
   return { enabled, clientId: clientId ?? null };
+}
+export const GOOGLE_CONFIG_CACHE_KEY = "finanzas-google-config";
+/** 1.0.4: pinta Entrar con Google al instante con lo último sabido
+ * (o el client id público compilado, ya verificado activado) y
+ * confirma /health por detrás sin esperar a que Render despierte. */
+export function initialGoogleConfig(
+  cachedRaw: string | null | undefined, buildClientId?: string | null,
+): GoogleConfig | null {
+  try {
+    if (cachedRaw) {
+      const c = JSON.parse(cachedRaw) as GoogleConfig;
+      if (typeof c.enabled === "boolean") {
+        return { enabled: c.enabled, clientId: c.clientId ?? strOrNull(buildClientId) };
+      }
+    }
+  } catch { /* caché mala: se usa el compilado */ }
+  const id = strOrNull(buildClientId);
+  return id ? { enabled: true, clientId: id } : null;
 }
 export function shouldShowGoogleButton(input: {
   config: GoogleConfig | null; isNative: boolean;
