@@ -11,18 +11,18 @@ jobs:
         run: |
           set -e
           unzip -q finanzas-app.zip -d /tmp/extract
-          ls -la /tmp/extract
           SRC=$(find /tmp/extract -maxdepth 2 -name package.json -printf '%h\n' | head -1)
           echo "SRC=$SRC"
           test -n "$SRC"
           grep -Eq '"version"[[:space:]]*:[[:space:]]*"1\.0\.2"' "$SRC/package.json"
-          if [ -d "$SRC/.github" ]; then
-            rsync -a --delete --exclude='.git/' --exclude='finanzas-app.zip' --exclude='.github/workflows/import-102.yml' "$SRC/" ./
-          else
-            rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude='finanzas-app.zip' "$SRC/" ./
-          fi
+          ls -la "$SRC/.github/workflows" || true
+          diff -u .github/workflows/build-apk.yml "$SRC/.github/workflows/build-apk.yml" > /tmp/build-apk.diff || true
+          wc -l /tmp/build-apk.diff
+          cat /tmp/build-apk.diff
+          rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude='finanzas-app.zip' "$SRC/" ./
+          cp "$SRC/.github/workflows/build-apk.yml" ./build-apk-102.yml.txt
+          cp /tmp/build-apk.diff ./build-apk-102.diff
           rm -f finanzas-app.zip .github/workflows/import-102.yml
-          ls -la
           ls -la .github/workflows
       - name: Commit
         run: |
