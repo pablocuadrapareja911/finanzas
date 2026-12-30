@@ -15,3 +15,36 @@ describe("importes en español", () => {
     expect(Number.isNaN(parseAmount("abc"))).toBe(true);
   });
 });
+
+describe("1.0.1: punto de miles exacto", () => {
+  test("punto + exactamente 3 dígitos = miles", () => {
+    expect(parseAmount("1.500")).toBe(150000);
+    expect(parseAmount("1.500.000")).toBe(150000000);
+    expect(parseAmount("12.345")).toBe(1234500);
+    expect(parseAmount("1.000")).toBe(100000);
+  });
+  test("punto decimal si no son 3 dígitos", () => {
+    expect(parseAmount("12.50")).toBe(1250);
+    expect(parseAmount("1.5")).toBe(150);
+    expect(parseAmount("12.5")).toBe(1250);
+  });
+  test("español completo y coma decimal", () => {
+    expect(parseAmount("1.500,25")).toBe(150025);
+    expect(parseAmount("1.500.000,99")).toBe(150000099);
+    expect(parseAmount("1,500")).toBe(150);
+    expect(parseAmount(" 1 500,25 € ")).toBe(150025);
+  });
+  test("negativos y positivos", () => {
+    expect(parseAmount("-1.500")).toBe(-150000);
+    expect(parseAmount("-12,50")).toBe(-1250);
+    expect(parseAmount("−12,50")).toBe(-1250);
+    expect(parseAmount("+12,50")).toBe(1250);
+    expect(parseAmount("-1.500,25")).toBe(-150025);
+  });
+  test("agrupaciones imposibles no valen", () => {
+    for (const bad of ["", "abc", "1.23.456", "1.234.56", "1.23,45",
+      "1,2,3", "--5", "-", "12,", ",50", "1..500"]) {
+      expect(Number.isNaN(parseAmount(bad))).toBe(true);
+    }
+  });
+});

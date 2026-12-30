@@ -7,7 +7,7 @@
 //
 // Configuración al compilar (variables de entorno):
 //   SERVER_URL     endpoint de acciones. Por defecto, producción:
-//                  https://finanzas-server.onrender.com/actions
+//                  https://finanzas-server-axfi.onrender.com/actions
 //                  Para probar contra un servidor local hay que
 //                  permitirlo a propósito: ALLOW_NONPROD_SERVER=1
 //                  (ese www/ no se debe publicar).
@@ -30,7 +30,7 @@ const OUTDIR = join(APP_DIR, "www");
 const TMPDIR = join(APP_DIR, `www.tmp-${process.pid}-${Date.now()}`);
 const OLDDIR = join(APP_DIR, `www.old-${process.pid}-${Date.now()}`);
 
-const PRODUCTION_SERVER_URL = "https://finanzas-server.onrender.com/actions";
+const PRODUCTION_SERVER_URL = "https://finanzas-server-axfi.onrender.com/actions";
 const SERVER_URL = process.env.SERVER_URL?.trim() || PRODUCTION_SERVER_URL;
 if (SERVER_URL !== PRODUCTION_SERVER_URL && process.env.ALLOW_NONPROD_SERVER !== "1") {
   throw new Error(

@@ -22,13 +22,20 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ApiError, SERVER_ORIGIN, SESSION_EXPIRED_EVENT, callAction,
+  ApiError, api, SERVER_ORIGIN, SESSION_EXPIRED_EVENT, callAction,
   fileToBase64, getSessionToken, requestPersistentStorage, setSessionToken,
 } from "./api";
-import type { Household, HouseholdMember, User } from "./types";
+import type {
+  AccessLevel, Household, HouseholdMember, User,
+} from "./types";
 import {
-  HOUSEHOLD_CHANGED_EVENT, initialAuthStatus, STARTUP_CACHE_KEY,
+  clearStartupSnapshots, HOUSEHOLD_CHANGED_EVENT, initialAuthStatus,
+  ownerKeyFor, writeActiveHouseholdId,
 } from "./startup-cache";
+import {
+  accessLevelLabel, normalizeAccessLevel, readSessionExpiry,
+  registrationErrorMessage,
+} from "./fin101";
 
 // ---------- Lectura flexible de respuestas del servidor ----------
 // El servidor es nuevo: aceptamos las formas razonables de respuesta
@@ -77,6 +84,11 @@ function readMember(v: unknown, me: User | null): HouseholdMember | null {
     email,
     photoUrl: str(user.photoUrl) ?? str(user.avatarUrl) ?? str(v.photoUrl) ?? null,
     role: str(v.role),
+    // Servidor 1.0.1: level editor/viewer.
+    level: str(v.level),
+    accessLevel: str(v.accessLevel) ?? str(v.access_level),
+    canWrite: typeof v.canWrite === "boolean" ? v.canWrite : undefined,
+    isOwner: v.isOwner === true || v.role === "owner",
     isMe: v.isMe === true || v.me === true
       || (me !== null && email !== "" && email.toLowerCase() === me.email.toLowerCase()),
   };
@@ -97,6 +109,10 @@ function readOneHousehold(house: Record<string, unknown>, me: User | null): Hous
     isOwner: house.isOwner === true
       || (me !== null && ownerId !== undefined && String(ownerId) === String(me.id)),
     role: str(house.role),
+    // Servidor 1.0.1: level propio en el hogar.
+    level: str(house.level),
+    myAccessLevel: str(house.myAccessLevel) ?? str(house.accessLevel),
+    canWrite: typeof house.canWrite === "boolean" ? house.canWrite : undefined,
   };
 }
 
@@ -284,7 +300,8 @@ type AuthState = {
     needsTwoFactor: boolean; needsEmailVerification: boolean;
   }>;
   completeAuth: (res: unknown) => Promise<void>;
-  register: (name: string, email: string, password: string, photo: PhotoPick | null) => Promise<{
+  register: (name: string, email: string, password: string,
+    photo: PhotoPick | null, inviteCode?: string) => Promise<{
     needsEmailVerification: boolean;
   }>;
   logout: (msg?: string) => Promise<void>;
@@ -331,7 +348,7 @@ const cachedUser = (): User | null => {
 // La copia sin conexión es de la cuenta anterior: al cambiar de cuenta
 // se borra para no enseñar datos de otra persona en el mismo móvil.
 const clearOfflineCache = () => {
-  try { window.localStorage.removeItem(STARTUP_CACHE_KEY); } catch { /* nada */ }
+  clearStartupSnapshots(window.localStorage);
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -411,7 +428,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const finishAuth = useCallback(async (res: unknown) => {
     const token = readToken(res);
-    const saved = token ? setSessionToken(token) : true;
+    const saved = token
+      ? setSessionToken(token, readSessionExpiry(res)) : true;
     let me = readUser(res);
     if (!me && (token || getSessionToken())) {
       try { me = readUser(await callAction<unknown>("me", {})); } catch { me = null; }
@@ -445,11 +463,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { needsTwoFactor: false, needsEmailVerification: false };
   }, [finishAuth]);
 
-  const register = useCallback(async (name: string, email: string, password: string, photo: PhotoPick | null) => {
+  const register = useCallback(async (name: string, email: string, password: string, photo: PhotoPick | null, inviteCode?: string) => {
+    const code = (inviteCode ?? pendingJoinCode()).trim().toUpperCase();
     const res = await callAction<unknown>("register", {
       name: name.trim(),
       email: email.trim(),
       password,
+      // Invitación (1.0.1): si el registro es solo con invitación,
+      // el código viaja aquí; sin código, el servidor decide (la
+      // primera cuenta no se bloquea desde el cliente).
+      ...(code ? { inviteCode: code } : {}),
     });
     // D3: si el correo de la app llega a todo el mundo, hay que
     // confirmar el código antes de entrar (la foto se sube después
@@ -458,7 +481,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { needsEmailVerification: true };
     }
     const token = readToken(res);
-    if (token) setSessionToken(token);
+    if (token) setSessionToken(token, readSessionExpiry(res));
     if (photo) {
       // El registro no lleva foto: se sube justo después como perfil.
       try {
@@ -515,6 +538,7 @@ export function AuthScreen() {
   const [resetNeedsTotp, setResetNeedsTotp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
+  const [inviteCode, setInviteCode] = useState(() => pendingJoinCode());
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const joinPending = pendingJoinCode();
@@ -556,7 +580,7 @@ export function AuthScreen() {
         if (!name.trim()) throw new Error("Pon tu nombre, por favor.");
         if (password.length < 8) throw new Error("La contraseña necesita al menos 8 caracteres.");
         if (password !== password2) throw new Error("Las dos contraseñas no coinciden.");
-        const reg = await register(name, cleanEmail, password, photo);
+        const reg = await register(name, cleanEmail, password, photo, inviteCode);
         if (reg.needsEmailVerification) {
           setMode("verifyEmail");
           setCode("");
@@ -616,7 +640,9 @@ export function AuthScreen() {
         }
       }
     } catch (err) {
-      setError(errText(err, "No se ha podido. Vuelve a intentarlo."));
+      setError(mode === "register" && err instanceof ApiError
+        ? registrationErrorMessage(err.code, err.message)
+        : errText(err, "No se ha podido. Vuelve a intentarlo."));
     } finally {
       setBusy(false);
     }
@@ -624,7 +650,7 @@ export function AuthScreen() {
 
   const titles: Record<AuthMode, { title: string; sub: string; button: string }> = {
     login: { title: "Hola otra vez", sub: "Entra para ver tu dinero de un vistazo.", button: "Entrar" },
-    register: { title: "Crea tu cuenta", sub: "Solo tu nombre, tu correo y una contraseña. La foto es opcional.", button: "Crear cuenta" },
+    register: { title: "Crea tu cuenta", sub: "Tu nombre, tu correo y una contraseña. Si te han invitado, pon también el código de invitación; luego te pediremos confirmar tu correo con un código.", button: "Crear cuenta" },
     forgot: { title: "¿Has olvidado tu contraseña?", sub: "Pon tu correo y te mandamos un código para cambiarla.", button: "Mandarme el código" },
     reset: { title: "Pon una contraseña nueva", sub: "Escribe el código que te ha llegado por correo y tu contraseña nueva.", button: "Cambiar contraseña" },
     verifyEmail: { title: "Confirma tu correo", sub: "Te hemos mandado un código de 6 números. Escríbelo aquí para entrar.", button: "Confirmar y entrar" },
@@ -670,6 +696,17 @@ export function AuthScreen() {
                     onChange={(e) => setName(e.target.value)} placeholder="Pablo" maxLength={60} />
                 </div>
                 <PhotoPicker name={name} photoUrl={null} onPick={setPhoto} label="Elegir foto de perfil" />
+                <div>
+                  <label htmlFor="auth-invite" className={labelCls}>
+                    Código de invitación (si te han invitado)</label>
+                  <input id="auth-invite" className={`${inputCls} uppercase`}
+                    value={inviteCode} autoComplete="off" maxLength={32}
+                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                    placeholder="Sin código solo si eres la primera cuenta" />
+                  <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+                    El registro puede ser solo con invitación. La primera
+                    cuenta de todas no necesita código.</p>
+                </div>
               </>
             )}
             <div>
@@ -947,7 +984,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     setInviteExpiresAt(null);
     setConfirmLeave(false);
     setConfirmRemove(null);
-    clearOfflineCache();
+    // Puntero al hogar nuevo ANTES de avisar: la copia de arranque
+    // que se pinte será la de este hogar, nunca la del anterior.
+    writeActiveHouseholdId(window.localStorage, ownerKeyFor(user), active?.id);
     try { window.dispatchEvent(new Event(HOUSEHOLD_CHANGED_EVENT)); } catch { /* nada */ }
     void queryClient.invalidateQueries();
     return active;
@@ -1283,6 +1322,35 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setHouseError(errText(e, "No se ha podido salir del hogar."));
     } finally {
       setLeaveBusy(false);
+    }
+  };
+
+  const [accessBusyId, setAccessBusyId] = useState<string | null>(null);
+  const changeMemberAccess = async (
+    member: HouseholdMember, level: AccessLevel,
+  ) => {
+    if (householdIdNum === null) return;
+    setHouseMsg(""); setHouseError("");
+    setAccessBusyId(String(member.id));
+    try {
+      const res = await api.setMemberAccess({
+        householdId: householdIdNum, userId: Number(member.id),
+        accessLevel: level });
+      // Si el servidor devuelve los hogares, se aplican; si no, se
+      // recarga la lista para enseñar el nivel real guardado.
+      if (isRecord(res) && (Array.isArray(res.households) || isRecord(res.household))) {
+        applyHouseholds(res);
+      } else {
+        await loadHousehold();
+      }
+      setHouseMsg(level === "read"
+        ? `${member.name} ahora está en «solo mirar»: verá las finanzas pero no podrá apuntar ni borrar.`
+        : `${member.name} ahora puede apuntar en este hogar.`);
+      try { window.dispatchEvent(new Event(HOUSEHOLD_CHANGED_EVENT)); } catch { /* nada */ }
+    } catch (e) {
+      setHouseError(errText(e, "No se ha podido cambiar el nivel de esa persona."));
+    } finally {
+      setAccessBusyId(null);
     }
   };
 
@@ -1677,6 +1745,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         {household && (
           <>
             <p className="mt-4 text-sm font-bold">{household.name}</p>
+            <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+              Niveles: «puede apuntar» apunta y deshace lo suyo;
+              «solo mirar» lo ve todo pero no apunta ni borra.
+              {isOwner ? " Como dueño, puedes cambiar el nivel de cada persona." : ""}</p>
             <ul className="mt-2 space-y-2">
               {household.members.length === 0 && (
                 <li className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
@@ -1692,11 +1764,43 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                     </span>
                     {member.email && <span className="block truncate text-xs text-[var(--dim)]">{member.email}</span>}
                   </span>
-                  {member.role && (
-                    <span className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--dim)]">
-                      {member.role === "admin" ? "Admin" : member.role === "member" ? "Miembro" : member.role === "owner" ? "Dueño" : member.role}
-                    </span>
-                  )}
+                  {(() => {
+                    const level = normalizeAccessLevel({
+                      accessLevel: member.accessLevel, level: member.level,
+                      role: member.role,
+                      canWrite: member.canWrite,
+                      isOwner: member.isOwner
+                        || (household.ownerId != null
+                          && String(household.ownerId) === String(member.id)),
+                    });
+                    const isHouseOwner = member.isOwner === true
+                      || member.role === "owner"
+                      || (household.ownerId != null
+                        && String(household.ownerId) === String(member.id));
+                    return (
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--dim)]">
+                          {isHouseOwner ? "Dueño · " : ""}{accessLevelLabel(level)}
+                        </span>
+                        {isOwner && !member.isMe && !isHouseOwner && (
+                          <span className="flex gap-1">
+                            {(["write", "read"] as AccessLevel[]).map((lv) => (
+                              <button key={lv} type="button"
+                                disabled={accessBusyId === String(member.id) || level === lv}
+                                onClick={() => void changeMemberAccess(member, lv)}
+                                aria-pressed={level === lv}
+                                aria-label={`Poner a ${member.name} en «${accessLevelLabel(lv).toLowerCase()}»`}
+                                className="spring rounded-full px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
+                                style={level === lv
+                                  ? { background: "#6366f1", color: "#fff" }
+                                  : { background: "var(--surface)", color: "var(--dim)" }}>
+                                {accessLevelLabel(lv)}</button>
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })()}
                   {isOwner && !member.isMe && (
                     <button type="button" onClick={() => setConfirmRemove(member)}
                       className="spring shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[#d61c4e]"

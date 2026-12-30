@@ -12,6 +12,10 @@
 
 import type { Category, Dashboard, FinKind, FinSettings, Goal, SheetStatus, Tab } from "./types";
 import { STARTUP_CACHE_KEY } from "./startup-cache";
+import {
+  isSessionExpiredAt, readSessionExpiry, sessionCookieMaxAge,
+} from "./fin101";
+import type { AccessLevel } from "./types";
 
 declare const __SERVER_URL__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
@@ -19,17 +23,32 @@ declare const __APP_VERSION__: string | undefined;
 export const SERVER_URL: string =
   typeof __SERVER_URL__ === "string" && __SERVER_URL__
     ? __SERVER_URL__
-    : "https://finanzas-server.onrender.com/actions";
+    : "https://finanzas-server-axfi.onrender.com/actions";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.0";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.1";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
-  try { return new URL(SERVER_URL).origin; } catch { return "https://finanzas-server.onrender.com"; }
+  try { return new URL(SERVER_URL).origin; } catch { return "https://finanzas-server-axfi.onrender.com"; }
 })();
 
 const TOKEN_KEY = "finanzas-session-token";
+const SESSION_EXPIRY_KEY = "finanzas-session-expires-at";
+/** Caducidad absoluta guardada (ms), si el servidor la mandó. */
+export const getSessionExpiresAt = (): number | null => {
+  try {
+    const raw = window.localStorage.getItem(SESSION_EXPIRY_KEY);
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch { return null; }
+};
+const storeSessionExpiry = (expiresAtMs: number | null) => {
+  try {
+    if (expiresAtMs) window.localStorage.setItem(SESSION_EXPIRY_KEY, String(expiresAtMs));
+    else window.localStorage.removeItem(SESSION_EXPIRY_KEY);
+  } catch { /* nada */ }
+};
 export const SESSION_EXPIRED_EVENT = "finanzas:session-expired";
 /** La sesión dura 90 días (decisión 2 de Pablo), también en el móvil. */
 export const SESSION_TTL_SECONDS = 90 * 86_400;
@@ -60,13 +79,13 @@ const readTokenCookie = (): string | null => {
   } catch { /* sin cookies */ }
   return null;
 };
-const writeTokenCookie = (token: string | null) => {
+const writeTokenCookie = (token: string | null, expiresAtMs?: number | null) => {
   try {
     if (typeof document === "undefined") return;
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
     for (const path of new Set([cookiePath(), "/"])) {
       document.cookie = token
-        ? `${TOKEN_KEY}=${encodeURIComponent(token)}; Max-Age=${SESSION_TTL_SECONDS}; Path=${path}; SameSite=Lax${secure}`
+        ? `${TOKEN_KEY}=${encodeURIComponent(token)}; Max-Age=${sessionCookieMaxAge(expiresAtMs ?? getSessionExpiresAt(), Date.now(), SESSION_TTL_SECONDS)}; Path=${path}; SameSite=Lax${secure}`
         : `${TOKEN_KEY}=; Max-Age=0; Path=${path}; SameSite=Lax${secure}`;
     }
   } catch { /* sin cookies: queda localStorage */ }
@@ -85,6 +104,14 @@ export const requestPersistentStorage = (): void => {
 };
 
 export const getSessionToken = (): string | null => {
+  // Caducidad absoluta (1.0.1): si el servidor la mandó y ya pasó,
+  // la sesión no se renueva en local ni un día más.
+  if (isSessionExpiredAt(getSessionExpiresAt(), Date.now())) {
+    try { window.localStorage.removeItem(TOKEN_KEY); } catch { /* nada */ }
+    storeSessionExpiry(null);
+    writeTokenCookie(null);
+    return null;
+  }
   try {
     const stored = window.localStorage.getItem(TOKEN_KEY);
     if (stored) return stored;
@@ -99,7 +126,11 @@ export const getSessionToken = (): string | null => {
 };
 
 /** Devuelve si el token quedó guardado en algún almacén. */
-export const setSessionToken = (token: string | null): boolean => {
+export const setSessionToken = (
+  token: string | null, expiresAtMs?: number | null,
+): boolean => {
+  if (token && expiresAtMs) storeSessionExpiry(expiresAtMs);
+  if (!token) storeSessionExpiry(null);
   let saved = false;
   try {
     if (token) {
@@ -119,7 +150,7 @@ export const setSessionToken = (token: string | null): boolean => {
       saved = true;
     }
   } catch { /* queda la cookie */ }
-  writeTokenCookie(token);
+  writeTokenCookie(token, expiresAtMs ?? getSessionExpiresAt());
   if (token) {
     requestPersistentStorage();
     if (readTokenCookie() === token) saved = true;
@@ -327,10 +358,42 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
     throw new ApiError(serverMsg ?? "No se ha podido completar. Revisa los datos y vuelve a intentarlo.", response.status, code);
   }
 
-  return unwrap(body) as T;
+  const result = unwrap(body);
+  // Caducidad absoluta: solo de respuestas de sesión (auth/me), para
+  // no confundirla con la caducidad de un código de invitación.
+  if (["register", "login", "me", "verifyEmailCode", "resetPassword"].includes(action)) {
+    const expiresAt = readSessionExpiry(result);
+    if (expiresAt) {
+      storeSessionExpiry(expiresAt);
+      const current = getSessionToken();
+      if (current && !isSessionExpiredAt(expiresAt, Date.now())) {
+        writeTokenCookie(current, expiresAt);
+      }
+    }
+  }
+  return result as T;
 }
 
 // ---- Acciones de finanzas ----
+
+/** Acción 1.0.1 con el nombre real del servidor primero y el que el
+ *  cliente esperaba al principio como tolerancia si un servidor
+ *  viejo aún no la conoce (unknown_action = no se ejecutó,
+ *  reintentar con el otro nombre es seguro). */
+async function callTolerant<T>(
+  primary: string, fallback: string, args: Record<string, unknown>,
+  fallbackArgs: Record<string, unknown> = args,
+): Promise<T> {
+  try {
+    return await callAction<T>(primary, args);
+  } catch (e) {
+    if (e instanceof ApiError
+      && (e.code === "unknown_action" || e.status === 404)) {
+      return callAction<T>(fallback, fallbackArgs);
+    }
+    throw e;
+  }
+}
 
 export const api = {
   getDashboard: (args: { year?: number; forceSheetRefresh?: boolean } = {}) =>
@@ -344,9 +407,41 @@ export const api = {
   listEntries: (args: { limit?: number } = {}) =>
     callAction<{ entries: Dashboard["entries"] }>("listEntries", { ...args }),
   createCategory: (args: { name: string; kind: FinKind; group: string;
-    color: string; icon: string }) =>
-    callAction<{ category: Category; warning: string | null }>(
-      "createCategory", { ...args }),
+    color: string; icon: string; confirmInherited?: boolean;
+    idempotencyKey?: string }) =>
+    // Servidor 1.0.1: inheritExistingMoney. confirmInherited queda
+    // como tolerancia (el servidor real lo ignora).
+    callAction<{ category: Category | null; warning: string | null;
+      inheritedCents?: number | null; needsConfirmation?: boolean;
+      existingCents?: number | null }>(
+      "createCategory", { ...args,
+        inheritExistingMoney: args.confirmInherited === true }),
+  /** Asignar la fila «Otro» libre (mismo grupo/tipo) a una categoría
+   *  sin fila: el servidor 1.0.1 elige la fila, no el cliente. Si la
+   *  fila ya tiene dinero y no se confirma la herencia, error
+   *  no_free_sheet_row con el importe en el mensaje. */
+  assignCategorySheetRow: (args: { categoryId: number;
+    inheritExistingMoney?: boolean }) =>
+    callTolerant<{ ok: boolean; sheetRow?: number;
+      alreadyAssigned?: boolean; inheritedCents?: number;
+      category?: Category; warning?: string | null }>(
+      "assignCategorySheetRow", "assignSheetRow", { ...args }),
+  /** Nivel de un miembro: «puede apuntar» / «solo mirar» (dueño).
+   *  Servidor 1.0.1: setMemberLevel con level editor/viewer. */
+  setMemberAccess: (args: { householdId: number; userId: number;
+    accessLevel: AccessLevel }) =>
+    callTolerant<unknown>("setMemberLevel", "setMemberAccess",
+      { householdId: args.householdId, userId: args.userId,
+        level: args.accessLevel === "read" ? "viewer" : "editor" },
+      { ...args, role: args.accessLevel === "read" ? "viewer" : "member",
+        canWrite: args.accessLevel === "write" }),
+  /** Crear la pestaña del año siguiente en la hoja.
+   *  Servidor 1.0.1: createNextYearSheet (idempotente). */
+  createSheetYearTab: (args: { year: number }) =>
+    callTolerant<{ ok: boolean; created?: boolean;
+      alreadyExists?: boolean; fromYear?: number; title?: string;
+      message?: string; year?: number }>(
+      "createNextYearSheet", "createSheetYearTab", { ...args }),
   updateCategory: (args: { id: number; name?: string; color?: string;
     icon?: string; kind?: FinKind; group?: string }) =>
     callAction<{ ok: boolean }>("updateCategory", { ...args }),
@@ -367,16 +462,24 @@ export const api = {
     leisurePct?: number; visibleSections?: Tab[] }) =>
     callAction<{ settings: FinSettings }>("updateFinSettings", { ...args }),
   sheetStatus: () => callAction<SheetStatus>("sheetStatus", {}),
-  connectSheet: (args: { urlOrId: string; year?: number }) =>
-    callAction<{ status: string; serviceEmail: string; message: string }>(
+  connectSheet: (args: { urlOrId: string; year?: number;
+    replace?: boolean }) =>
+    callAction<{ status: string; serviceEmail: string; message: string;
+      replacing?: boolean }>(
       "connectSheet", { ...args }),
   verifySheetConnection: (args: { code: string }) =>
     callAction<{ status: string; message: string }>(
       "verifySheetConnection", { ...args }),
-  disconnectSheet: () =>
-    callAction<{ ok: boolean; message?: string }>("disconnectSheet", {}),
-  exportFinanzas: (args: { year?: number } = {}) =>
-    callAction<{ backup: string }>("exportFinanzas", { ...args }),
+  disconnectSheet: (args: { userId?: number } = {}) =>
+    callAction<{ ok: boolean; message?: string;
+      alreadyDisconnected?: boolean }>("disconnectSheet", { ...args }),
+  exportFinanzas: (args: { year?: number; allYears?: boolean;
+    includeEntries?: boolean } = {}) =>
+    // Servidor 1.0.1: copia completa siempre (complete + years);
+    // allYears/includeEntries quedan como tolerancia ignorada.
+    callAction<{ backup: string; complete?: boolean; scope?: string;
+      years?: number[] }>(
+      "exportFinanzas", { ...args }),
 };
 
 /** Lee un archivo como base64 (antes lo hacía el SDK de Muse). */

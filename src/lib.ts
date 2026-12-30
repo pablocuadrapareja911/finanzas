@@ -32,14 +32,66 @@ export const fmtShort = (currency: Currency) => (cents: number): string => {
   return `${text} ${SYMBOLS[currency] ?? "€"}`;
 };
 
-/** «12,50» / «12.50» / «1.234,56» -> céntimos. NaN si no vale. */
+/**
+ * Importe tecleado -> céntimos (1.0.1, regla de Pablo).
+ * «1.500» = 1.500 € (punto + exactamente 3 dígitos = miles, también
+ * «1.500.000»); «12.50» = 12,50 € (punto decimal si no son 3 dígitos);
+ * «1.500,25» español; «1,500» = 1,50 € (coma decimal). Negativos con
+ * «-»/«−» (devoluciones); el contexto decide si valen (fin101.ts).
+ * Agrupaciones imposibles («1.23.456», «1.234.56») -> NaN.
+ */
 export const parseAmount = (value: string): number => {
-  let t = value.trim().replace(/[€$£\s]/g, "");
+  let t = value.trim().replace(/[€$£\s\u00a0]/g, "").replace(/−/g, "-");
   if (!t) return NaN;
-  if (t.includes(",") && t.includes(".")) t = t.replace(/\./g, "").replace(",", ".");
-  else t = t.replace(",", ".");
-  const n = Number(t);
-  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+  let sign = 1;
+  if (t.startsWith("-") || t.startsWith("+")) {
+    sign = t.startsWith("-") ? -1 : 1;
+    t = t.slice(1);
+  }
+  if (!t || !/^[\d.,]+$/.test(t)) return NaN;
+  let normalized: string;
+  if (t.includes(",")) {
+    // Coma decimal española: una sola; los puntos de antes son miles
+    // y tienen que agrupar de 3 en 3 («1.500,25» sí, «1.23,45» no).
+    const parts = t.split(",");
+    if (parts.length !== 2 || !parts[1]) return NaN;
+    const [intPart, decPart] = parts as [string, string];
+    if (intPart.includes(".")) {
+      const groups = intPart.split(".");
+      if (!groups[0] || groups.slice(1).some((g) => g.length !== 3)) return NaN;
+      normalized = `${groups.join("")}.${decPart}`;
+    } else {
+      if (!intPart) return NaN;
+      normalized = `${intPart}.${decPart}`;
+    }
+  } else if (t.includes(".")) {
+    const groups = t.split(".");
+    if (groups.some((g) => !g)) return NaN;
+    if (groups.length > 2) {
+      // Varios puntos: solo vale como miles («1.500.000»).
+      if (groups.slice(1).some((g) => g.length !== 3)) return NaN;
+      normalized = groups.join("");
+    } else if (groups[1]!.length === 3) {
+      normalized = groups.join(""); // «1.500» = mil quinientos
+    } else {
+      normalized = t; // «12.50», «1.5», «1.5000»: decimal
+    }
+  } else {
+    normalized = t;
+  }
+  const n = Number(normalized);
+  return Number.isFinite(n) ? sign * Math.round(n * 100) : NaN;
+};
+
+/** Fecha «AAAA-MM-DD» real: «2026-02-30» no existe y no se acepta. */
+export const isValidDateKey = (value: string): boolean => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1
+    && date.getUTCDate() === d;
 };
 
 export const todayKey = (): string => {

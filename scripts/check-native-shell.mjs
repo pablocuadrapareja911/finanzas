@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const NATIVE_SHELL_VERSION = "1.0.0";
+export const NATIVE_SHELL_VERSION = "1.0.1";
 
 // Plugins nativos dentro de la carcasa 1.0.0, versión exacta.
 // El JS de cada plugin puede llegar o cambiar por OTA; lo que no

@@ -8,7 +8,7 @@ desde GitHub Pages (`ota.json` + zip con SHA-256, vuelta atrás sola si
 no arranca). Arranque instantáneo con la última copia del panel.
 
 - Web prevista: https://pablocuadrapareja911.github.io/finanzas/
-- Servidor previsto: https://finanzas-server.onrender.com/actions
+- Servidor previsto: https://finanzas-server-axfi.onrender.com/actions
   (incrustado al compilar; el build falla si no es el de producción
   salvo `ALLOW_NONPROD_SERVER=1` para pruebas locales).
 

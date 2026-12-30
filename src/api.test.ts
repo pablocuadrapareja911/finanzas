@@ -256,6 +256,18 @@ describe("callAction con servidor simulado: el token aguanta", () => {
     expect(env.almacen.get("finanzas-session-token")).toBe("token-bueno");
   });
 
+  test("caducidad absoluta pasada: el token no se renueva en local", () => {
+    montarEntorno([]);
+    setSessionToken("token-viejo", Date.now() - 1000);
+    expect(getSessionToken()).toBeNull();
+  });
+
+  test("caducidad absoluta futura: el token sigue valiendo", () => {
+    montarEntorno([]);
+    setSessionToken("token-bueno", Date.now() + 86_400_000);
+    expect(getSessionToken()).toBe("token-bueno");
+  });
+
   test("almacenamiento lleno: se libera la copia sin conexión y el token se guarda", () => {
     const env = montarEntorno([]);
     env.almacen.set("finanzas-cache-v1", "x".repeat(1000));

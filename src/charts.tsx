@@ -3,46 +3,57 @@
 import { useEffect, useState } from "react";
 import type { Category, Currency, MonthData } from "./types";
 import { fmtFor, fmtShort, MONTHS_SHORT } from "./lib";
+import { donutGroups, incomeExpenseBars } from "./fin101";
 import { Card, ProgressBar, SectionTitle } from "./ui";
 
 export function IncomeVsExpense({ months, currency, currentMonth }: {
   months: MonthData[]; currency: Currency; currentMonth: number;
 }) {
-  const max = Math.max(1, ...months.flatMap((m) => [m.incomeCents, m.expenseCents]));
+  // 1.0.1: ingresos = trabajo + Ingresos X; un mes en negativo
+  // (devoluciones) se dibuja bajo el eje, no como barra positiva.
+  const { bars } = incomeExpenseBars(months);
   const fmt = fmtShort(currency);
+  const bar = (frac: number, color: string, delay: number, opacity: number) => {
+    const h = Math.max(frac === 0 ? 0 : 2, Math.abs(frac) * 48);
+    return (
+      <div className="anim-bar absolute left-0 right-0 rounded-md"
+        style={{ height: `${h}%`, opacity, animationDelay: `${delay}ms`,
+          background: `linear-gradient(180deg,${color},${color}99)`,
+          ...(frac >= 0 ? { bottom: "50%" } : { top: "50%" }) }} />
+    );
+  };
   return (
     <Card color="#7c3aed">
       <SectionTitle color="#7c3aed">Ingresos vs gastos por mes</SectionTitle>
       <div className="mb-3 flex gap-4 text-sm font-bold">
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-3 w-3 rounded" style={{ background: "#059669" }} />
-          Ingresos</span>
+          Ingresos (con Ingresos X)</span>
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-3 w-3 rounded" style={{ background: "#db2777" }} />
           Gastos</span>
       </div>
-      <div className="flex h-44 items-end gap-1" role="img"
+      <div className="flex h-44 items-stretch gap-1" role="img"
         aria-label="Gráfica de barras de ingresos y gastos por mes">
-        {months.map((m, i) => (
-          <div key={m.month} className="flex flex-1 flex-col items-center gap-1"
-            title={`${MONTHS_SHORT[i]}: ingresos ${fmt(m.incomeCents)}, gastos ${fmt(m.expenseCents)}`}>
-            <div className="flex h-36 w-full items-end justify-center gap-[2px]">
-              <div className="anim-bar w-[42%] rounded-t-md"
-                style={{ height: `${Math.max(1.5, (m.incomeCents / max) * 100)}%`,
-                  background: "linear-gradient(180deg,#059669,#05966999)",
-                  animationDelay: `${i * 45}ms`,
-                  opacity: m.month === currentMonth ? 1 : 0.82 }} />
-              <div className="anim-bar w-[42%] rounded-t-md"
-                style={{ height: `${Math.max(1.5, (m.expenseCents / max) * 100)}%`,
-                  background: "linear-gradient(180deg,#db2777,#db277799)",
-                  animationDelay: `${i * 45 + 60}ms`,
-                  opacity: m.month === currentMonth ? 1 : 0.82 }} />
+        {bars.map((m, i) => (
+          <div key={m.month} className="relative flex-1"
+            title={`${MONTHS_SHORT[i]}: ingresos ${fmt(m.incomeTotalCents)} (trabajo ${fmt(m.incomeCents)} + X ${fmt(m.incomeXCents)}), gastos ${fmt(m.expenseCents)}`}>
+            <div className="absolute left-0 right-0 top-1/2 border-t border-dashed border-[var(--border)]" />
+            <div className="absolute inset-x-0 top-0" style={{ height: "calc(100% - 1.25rem)" }}>
+              <div className="absolute left-[4%] h-full w-[42%]">
+                {bar(m.incomeFrac, "#059669", i * 45, m.month === currentMonth ? 1 : 0.82)}
+              </div>
+              <div className="absolute right-[4%] h-full w-[42%]">
+                {bar(m.expenseFrac, "#db2777", i * 45 + 60, m.month === currentMonth ? 1 : 0.82)}
+              </div>
             </div>
-            <span className={`text-[10px] font-bold ${m.month === currentMonth ? "text-[var(--text)]" : "text-[var(--dim)]"}`}>
+            <span className={`absolute bottom-0 left-0 right-0 text-center text-[10px] font-bold ${m.month === currentMonth ? "text-[var(--text)]" : "text-[var(--dim)]"}`}>
               {MONTHS_SHORT[i]}</span>
           </div>
         ))}
       </div>
+      <p className="mt-1 text-xs text-[var(--dim)]">
+        Si un mes sale bajo la línea, es negativo (por ejemplo, devoluciones).</p>
     </Card>
   );
 }
@@ -51,14 +62,9 @@ export function ExpenseDonut({ categories, currency }: {
   categories: Category[]; currency: Currency;
 }) {
   const fmt = fmtFor(currency);
-  const groups = new Map<string, { total: number; color: string }>();
-  for (const c of categories.filter((x) => x.kind === "expense" && x.annualCents > 0)) {
-    const g = groups.get(c.group) ?? { total: 0, color: c.color };
-    g.total += c.annualCents; groups.set(c.group, g);
-  }
-  const items = [...groups.entries()].map(([name, v]) => ({ name, ...v }))
-    .sort((a, b) => b.total - a.total);
-  const total = items.reduce((s, i) => s + i.total, 0);
+  // 1.0.1: neto por grupo; negativos aparte en verde, sin esconder.
+  const { positive: items, negative, positiveTotal: total, netTotal } =
+    donutGroups(categories);
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
     const id = window.requestAnimationFrame(() => setDrawn(true));
@@ -69,8 +75,22 @@ export function ExpenseDonut({ categories, currency }: {
   return (
     <Card color="#db2777" delay={80}>
       <SectionTitle color="#db2777">Gasto por categoría</SectionTitle>
-      {total === 0 ? (
+      {total === 0 && negative.length === 0 ? (
         <p className="text-[var(--dim)]">Todavía no hay gastos este año. Apunta el primero con el botón +.</p>
+      ) : total === 0 ? (
+        <div>
+          <p className="font-bold text-[#059669]">
+            Este año llevas más devoluciones que gasto: +{fmt(Math.abs(netTotal))} a tu favor.</p>
+          <ul className="mt-3 space-y-2">
+            {negative.map((item) => (
+              <li key={item.name} className="flex items-center gap-2 text-sm">
+                <span className="h-3 w-3 shrink-0 rounded" style={{ background: "#059669" }} />
+                <span className="flex-1 font-semibold">{item.name} (devoluciones)</span>
+                <span className="font-bold text-[#059669]">+{fmt(Math.abs(item.total))}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : (
         <div className="flex flex-wrap items-center gap-5">
           <svg viewBox="0 0 180 180" className="h-44 w-44 shrink-0" role="img"
@@ -91,7 +111,7 @@ export function ExpenseDonut({ categories, currency }: {
               return el;
             })}
             <text x="90" y="86" textAnchor="middle" fontSize="15" fontWeight="800"
-              fill="var(--text)">{fmt(total)}</text>
+              fill="var(--text)">{fmt(netTotal)}</text>
             <text x="90" y="106" textAnchor="middle" fontSize="11"
               fill="var(--dim)">gastos del año</text>
           </svg>
@@ -103,6 +123,13 @@ export function ExpenseDonut({ categories, currency }: {
                 <span className="flex-1 font-semibold">{item.name}</span>
                 <span className="font-bold">{Math.round((item.total / total) * 100)}%</span>
                 <span className="text-[var(--dim)]">{fmt(item.total)}</span>
+              </li>
+            ))}
+            {negative.map((item) => (
+              <li key={`neg-${item.name}`} className="flex items-center gap-2 text-sm">
+                <span className="h-3 w-3 shrink-0 rounded" style={{ background: "#059669" }} />
+                <span className="flex-1 font-semibold">{item.name} (devoluciones)</span>
+                <span className="font-bold text-[#059669]">+{fmt(Math.abs(item.total))}</span>
               </li>
             ))}
           </ul>
