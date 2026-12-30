@@ -1,0 +1,17 @@
+name: Limpiar temporales 1.0.2
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  limpiar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Limpiar
+        run: |
+          rm -f build-apk-102.yml.txt build-apk-102.diff .github/workflows/limpiar-102.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Limpiar temporales 1.0.2" || echo "sin cambios"
+          git push
