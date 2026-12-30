@@ -1,0 +1,33 @@
+name: Importar app 1.0.2
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  importar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extraer zip
+        run: |
+          set -e
+          unzip -q finanzas-app.zip -d /tmp/extract
+          ls -la /tmp/extract
+          SRC=$(find /tmp/extract -maxdepth 2 -name package.json -printf '%h\n' | head -1)
+          echo "SRC=$SRC"
+          test -n "$SRC"
+          grep -Eq '"version"[[:space:]]*:[[:space:]]*"1\.0\.2"' "$SRC/package.json"
+          if [ -d "$SRC/.github" ]; then
+            rsync -a --delete --exclude='.git/' --exclude='finanzas-app.zip' --exclude='.github/workflows/import-102.yml' "$SRC/" ./
+          else
+            rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude='finanzas-app.zip' "$SRC/" ./
+          fi
+          rm -f finanzas-app.zip .github/workflows/import-102.yml
+          ls -la
+          ls -la .github/workflows
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Finanzas 1.0.2" || echo "sin cambios"
+          git push
