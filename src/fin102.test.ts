@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   amountPreviewText, backupDownloadMessage, budgetWarningOnEntry,
@@ -346,6 +348,22 @@ describe("versión y servidor propio", () => {
     expect(ota).toEqual(
       { minNativeVersion: "1.0.1", requiresNativeUpdate: false });
   });
+  test("diagnóstico CI: cap add android funciona (1.0.9)", () => {
+    const appDir = join(import.meta.dir, "..");
+    const version = execFileSync("npx", ["cap", "--version"],
+      { cwd: appDir, encoding: "utf8" });
+    expect(version.trim().startsWith("7.")).toBe(true);
+    const tmp = mkdtempSync(join(tmpdir(), "moneyflow-cap-"));
+    for (const f of ["capacitor.config.ts", "package.json"]) {
+      cpSync(join(appDir, f), join(tmp, f));
+    }
+    cpSync(join(appDir, "www"), join(tmp, "www"), { recursive: true });
+    symlinkSync(join(appDir, "node_modules"), join(tmp, "node_modules"));
+    const out = execFileSync("npx", ["cap", "add", "android"],
+      { cwd: tmp, encoding: "utf8" });
+    expect(out).toContain("android platform added");
+  }, 60_000);
+
 });
 
 describe("reconciliación cliente↔servidor 1.0.2 (QA)", () => {
