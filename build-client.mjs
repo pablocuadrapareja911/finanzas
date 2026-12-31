@@ -1,4 +1,4 @@
-// Build del cliente de «Finanzas» -> www/.
+// Build del cliente de «MoneyFlow» -> www/.
 //
 // La misma www/ va a la APK Android (Capacitor, webDir www) y a la
 // web (GitHub Pages): app y web al unísono, patrón Home Stuff.

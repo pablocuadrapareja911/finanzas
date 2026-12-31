@@ -94,6 +94,7 @@ describe("solo mirar: sin exportar y sin copia fabricada", () => {
   });
   test("restaurar: archivo válido o error claro", () => {
     expect(parseBackupFile('{"app":"Finanzas","entries":[]}').ok).toBe(true);
+    expect(parseBackupFile('{"app":"MoneyFlow","entries":[]}').ok).toBe(true);
     expect(parseBackupFile("no json").ok).toBe(false);
     expect(parseBackupFile('{"otra":"cosa"}').error)
       .toContain("no parece una copia");
@@ -337,7 +338,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.8");
+    expect(pkg.version).toBe("1.0.9");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as

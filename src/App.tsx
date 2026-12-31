@@ -1,4 +1,4 @@
-// Finanzas: Inicio / Meses / Categorías / Gráficas / Ajustes.
+// MoneyFlow: Inicio / Meses / Categorías / Gráficas / Ajustes.
 // Bonita, clara y sencilla: números grandes, un color vivo por
 // sección (paleta Home Stuff), pocas cosas por pantalla y apuntar
 // un gasto en dos toques (categoría en Inicio -> importe -> Guardar).
@@ -146,7 +146,7 @@ export function App() {
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl text-xl font-extrabold text-white shadow-lg"
           style={{ background: "linear-gradient(145deg,#6366f1,#7c3aed)" }}>€</div>
         <div className="flex-1">
-          <h1 className="text-xl font-extrabold leading-tight tracking-tight">Finanzas</h1>
+          <h1 className="text-xl font-extrabold leading-tight tracking-tight">MoneyFlow</h1>
           <p className="text-xs font-semibold text-[var(--dim)]">
             {data?.mode === "sheet"
               ? "Conectada a tu hoja de Google"
@@ -466,7 +466,7 @@ function AjustesSinPanel({ error, year, onFlash, invalidate, onRetry }: {
           className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
           Reintentar cargar el panel</button>
         <p className="mt-3 text-center text-xs text-[var(--dim)]">
-          Finanzas v{APP_VERSION}</p>
+          MoneyFlow v{APP_VERSION}</p>
       </Card>
       <AccountSection onFlash={onFlash} />
     </>
@@ -1861,7 +1861,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
       const a = document.createElement("a");
       a.href = url;
       a.download = complete
-        ? "finanzas-copia-completa.json" : "finanzas-copia.json";
+        ? "moneyflow-copia-completa.json" : "moneyflow-copia.json";
       a.click();
       URL.revokeObjectURL(url);
       onFlash(backupDownloadMessage(complete));
@@ -2233,7 +2233,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
           <p className="font-semibold">{VIEWER_NO_EXPORT_MESSAGE}</p>
         )}
         <p className="mt-3 text-center text-xs text-[var(--dim)]">
-          Finanzas v{APP_VERSION} · app y web al unísono · todo gratis</p>
+          MoneyFlow v{APP_VERSION} · app y web al unísono · todo gratis</p>
       </Card>
 
       <AccountSection onFlash={onFlash} />

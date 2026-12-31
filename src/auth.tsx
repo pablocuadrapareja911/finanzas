@@ -1046,7 +1046,7 @@ export function AuthScreen() {
           <div className="relative">
             <img src="./icons/icon-192.png" alt="" width={64} height={64}
               className="mb-4 rounded-[18px] shadow-lg" draggable={false} />
-            <h1 className="text-3xl font-extrabold tracking-tight">Finanzas</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight">MoneyFlow</h1>
             <p className="mt-2 text-sm leading-relaxed text-white/65">
               Tu dinero claro: ingresos, gastos, ahorros y ocio, sin complicarte.
             </p>
@@ -1739,12 +1739,12 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     const expiry = inviteExpiresAt
       ? `\nVale hasta el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.`
       : "";
-    const text = `Únete a mi hogar en Finanzas con este código: ${inviteCode}\n${inviteLink}${expiry}`
+    const text = `Únete a mi hogar en MoneyFlow con este código: ${inviteCode}\n${inviteLink}${expiry}`
       + (inviteOneUse
         ? `\nEntrarás en «${inviteLevelLabel(inviteLevel).toLowerCase()}» y el código es de un solo uso.`
         : "");
     if (navigator.share) {
-      try { await navigator.share({ title: "Finanzas", text }); return; }
+      try { await navigator.share({ title: "MoneyFlow", text }); return; }
       catch { /* si cancela, ofrecemos copiar */ }
     }
     onFlash(await copyText(text) ? "Invitación copiada: pégala donde quieras" : "No se ha podido copiar");

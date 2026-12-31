@@ -303,7 +303,7 @@ export function buildClientExport(input: {
   for (const d of input.dashboards) for (const e of d.entries) byId.set(e.id, e);
   for (const e of input.entries) byId.set(e.id, e);
   return {
-    app: "Finanzas", exportVersion: "1.0.2",
+    app: "MoneyFlow", exportVersion: "1.0.2",
     exportedAt: input.exportedAt ?? new Date().toISOString(),
     scope: "all-available-years-and-entries",
     years,

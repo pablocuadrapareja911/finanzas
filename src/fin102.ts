@@ -192,19 +192,19 @@ export function parseBackupFile(text: string): {
   let parsed: unknown;
   try { parsed = JSON.parse(text) as unknown; } catch {
     return { ok: false, backup: null, complete: false,
-      error: "Ese archivo no es una copia de Finanzas (no se ha podido leer). Elige el archivo de copia que descargaste de la app." };
+      error: "Ese archivo no es una copia de MoneyFlow (no se ha podido leer). Elige el archivo de copia que descargaste de la app." };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { ok: false, backup: null, complete: false,
-      error: "Ese archivo no parece una copia de Finanzas. Elige el archivo de copia que descargaste de la app." };
+      error: "Ese archivo no parece una copia de MoneyFlow. Elige el archivo de copia que descargaste de la app." };
   }
   const r = parsed as Record<string, unknown>;
-  const looks = r.app === "Finanzas" || Array.isArray(r.entries)
+  const looks = r.app === "MoneyFlow" || r.app === "Finanzas" || Array.isArray(r.entries)
     || Array.isArray(r.categories) || Array.isArray(r.dashboards)
     || "serverBackup" in r || Array.isArray(r.years);
   if (!looks) {
     return { ok: false, backup: null, complete: false,
-      error: "Ese archivo no parece una copia de Finanzas. Elige el archivo de copia que descargaste de la app." };
+      error: "Ese archivo no parece una copia de MoneyFlow. Elige el archivo de copia que descargaste de la app." };
   }
   return { ok: true, backup: parsed, error: null,
     complete: r.complete === true };

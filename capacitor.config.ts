@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.finanzas.app",
-  appName: "Finanzas",
+  appName: "MoneyFlow",
   webDir: "www",
   plugins: {
     // Actualización automática del contenido web (OTA), modo manual:

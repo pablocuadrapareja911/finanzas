@@ -1,4 +1,4 @@
-# Finanzas — cliente
+# MoneyFlow — cliente
 
 React 19 + TypeScript + Tailwind 4, build propio con Bun
 (`build-client.mjs` → `www/`, ES2019 para WebViews viejos), Capacitor 7
@@ -25,7 +25,7 @@ python3 scripts/generate-logo.py   # regenera iconos
 Publicar: subir versión en `package.json`, reconstruir `www/`,
 commit de `src/` + `www/` y push a `main` del repo `finanzas`
 (workflow `build-apk.yml`: chequeos, APK, Pages+OTA y Release).
-La APK se firma con un keystore propio de Finanzas (ver INFORME.md);
+La APK se firma con un keystore propio de MoneyFlow (ver INFORME.md);
 sin los secretos en GitHub, web+OTA salen igual y la APK firmada se
 adjunta a mano, como la 1.0.4 de Suscripciones.
 
