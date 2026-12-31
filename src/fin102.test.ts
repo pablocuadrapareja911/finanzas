@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   amountPreviewText, backupDownloadMessage, budgetWarningOnEntry,
@@ -348,20 +346,6 @@ describe("versión y servidor propio", () => {
     expect(ota).toEqual(
       { minNativeVersion: "1.0.1", requiresNativeUpdate: false });
   });
-  test("diagnóstico CI: cap add android funciona (1.0.9)", () => {
-    const appDir = join(import.meta.dir, "..");
-    const version = execFileSync("npx", ["cap", "--version"],
-      { cwd: appDir, encoding: "utf8" });
-    expect(version.trim().startsWith("7.")).toBe(true);
-    const tmp = mkdtempSync(join(tmpdir(), "moneyflow-cap-"));
-    cpSync(appDir, tmp, { recursive: true,
-      filter: (src) => !src.includes("node_modules") && !src.includes("/.git") });
-    symlinkSync(join(appDir, "node_modules"), join(tmp, "node_modules"));
-    execFileSync("rm", ["-rf", join(tmp, "android")]);
-    const out = execFileSync("npx", ["cap", "add", "android"],
-      { cwd: tmp, encoding: "utf8" });
-    expect(out).toContain("android platform added");
-  }, 60_000);
 
 });
 
