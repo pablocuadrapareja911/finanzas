@@ -1,4 +1,5 @@
 import type { Currency } from "./types";
+import { getLang, localeTag } from "./i18n";
 
 export const PALETTE = [
   "#6366f1", "#059669", "#0284c7", "#ea580c",
@@ -15,21 +16,44 @@ export const MONTHS = [
 export const MONTHS_SHORT = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 
 const SYMBOLS: Record<Currency, string> = { EUR: "€", USD: "$", GBP: "£", NOK: "kr" };
+/**
+ * Importe según el idioma elegido (1.0.11): es-ES «15.006,84 €»,
+ * en-GB «€15,006.84», nb-NO «15 006,84 €». El importe real no
+ * cambia, solo cómo se escribe. El signo menos es «−» como siempre.
+ */
 export const fmtFor = (currency: Currency) => (cents: number): string => {
-  const neg = cents < 0;
-  const abs = Math.abs(Math.round(cents));
-  const euros = Math.floor(abs / 100);
-  const rest = String(abs % 100).padStart(2, "0");
-  const grouped = String(euros).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `${neg ? "−" : ""}${grouped},${rest} ${SYMBOLS[currency] ?? "€"}`;
+  const value = Math.round(cents) / 100;
+  try {
+    return new Intl.NumberFormat(localeTag(), {
+      style: "currency", currency,
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+      // 1.500 con separador también en español (Intl lo omite en
+      // cifras de 4 dígitos en algunos motores y Pablo lo espera).
+      useGrouping: "always" as unknown as boolean,
+    } as Intl.NumberFormatOptions).format(value).replace(/[\u00a0\u202f]/g, " ").replace(/^-/, "−");
+  } catch {
+    const neg = cents < 0;
+    const abs = Math.abs(Math.round(cents));
+    const euros = Math.floor(abs / 100);
+    const rest = String(abs % 100).padStart(2, "0");
+    const grouped = String(euros).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return `${neg ? "−" : ""}${grouped},${rest} ${SYMBOLS[currency] ?? "€"}`;
+  }
 };
 export const fmtShort = (currency: Currency) => (cents: number): string => {
   const v = cents / 100;
   const abs = Math.abs(v);
-  const text = abs >= 1000
-    ? `${(v / 1000).toFixed(1).replace(".", ",")} mil`
-    : `${Math.round(v)}`;
-  return `${text} ${SYMBOLS[currency] ?? "€"}`;
+  const lang = getLang();
+  const dec = lang === "en" ? "." : ",";
+  const symbol = SYMBOLS[currency] ?? "€";
+  if (abs >= 1000) {
+    const short = (v / 1000).toFixed(1).replace(".", dec);
+    if (lang === "en") return `${symbol}${short}k`;
+    if (lang === "no") return `${short} tusen ${symbol}`;
+    return `${short} mil ${symbol}`;
+  }
+  const rounded = Math.round(v);
+  return lang === "en" ? `${symbol}${rounded}` : `${rounded} ${symbol}`;
 };
 
 /**

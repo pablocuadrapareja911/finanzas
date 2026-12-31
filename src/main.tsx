@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AuthLoading, AuthProvider, AuthScreen, SessionUnreachable, useAuth } from "./auth";
 import { OtaBanner } from "./ota-native";
+import { LangProvider } from "./i18n";
 import "./theme.css";
 try {
   const theme = window.localStorage.getItem("finanzas-theme");
@@ -36,7 +37,7 @@ function Gate() {
 
 const rootEl = document.querySelector<HTMLElement>("[data-app-root]");
 if (!rootEl) {
-  throw new Error("Falta el elemento raíz de la app");
+  throw new Error("MoneyFlow: missing root element");
 }
 
 // Despierta el servidor por detrás mientras pinta lo guardado.
@@ -48,10 +49,12 @@ try {
 createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <Gate />
-        <OtaBanner />
-      </AuthProvider>
+      <LangProvider>
+        <AuthProvider>
+          <Gate />
+          <OtaBanner />
+        </AuthProvider>
+      </LangProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

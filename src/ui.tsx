@@ -3,10 +3,12 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Currency } from "./types";
 import { fmtFor } from "./lib";
+import { useLang } from "./i18n";
 
 export function AnimatedMoney({ cents, currency, className }: {
   cents: number; currency: Currency; className?: string;
 }) {
+  useLang();
   const fmt = fmtFor(currency);
   const [shown, setShown] = useState(0);
   useEffect(() => {

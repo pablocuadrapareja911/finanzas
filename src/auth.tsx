@@ -51,6 +51,9 @@ import {
   accessLevelLabel, normalizeAccessLevel, readSessionExpiry,
   registrationErrorMessage,
 } from "./fin101";
+import {
+  getLang, LanguageSelector, localeTag, tr, useLang,
+} from "./i18n";
 
 // ---------- Lectura flexible de respuestas del servidor ----------
 // El servidor es nuevo: aceptamos las formas razonables de respuesta
@@ -70,7 +73,7 @@ function readUser(v: unknown): User | null {
   const id = inner.id;
   return {
     id: typeof id === "number" || typeof id === "string" ? id : email ?? name ?? "",
-    name: name ?? email ?? "Tu cuenta",
+    name: name ?? email ?? tr("Tu cuenta"),
     email: email ?? "",
     photoUrl: str(inner.photoUrl) ?? str(inner.avatarUrl) ?? str(inner.photo) ?? null,
     twoFactorEnabled: inner.twoFactorEnabled === true,
@@ -118,7 +121,7 @@ function readOneHousehold(house: Record<string, unknown>, me: User | null): Hous
   const ownerId = house.ownerId;
   return {
     id: typeof id === "number" || typeof id === "string" ? id : null,
-    name: str(house.name) ?? "Tu hogar",
+    name: str(house.name) ?? tr("Tu hogar"),
     members,
     ownerId: typeof ownerId === "number" || typeof ownerId === "string" ? ownerId : null,
     isOwner: house.isOwner === true
@@ -184,7 +187,7 @@ async function callWithFallback(
     if (e instanceof ApiError && (e.status === 404 || e.code === "unknown_action")) {
       // Ojo: un 404 con mensaje propio (p. ej. código de invitación que
       // no vale) no debe reintentarse con otro nombre.
-      if (e.code === "unknown_action" || /todavía no está lista/.test(e.message)) {
+      if (e.code === "unknown_action" || /todavía no está lista|isn't ready yet|not ready yet|ikke klar ennå/i.test(e.message)) {
         return callAction<unknown>(fallback, fallbackArgs);
       }
     }
@@ -200,7 +203,7 @@ const errText = (e: unknown, fallback: string) =>
 type PhotoPick = { base64: string; mimeType: string; preview: string };
 
 async function preparePhoto(file: File): Promise<PhotoPick> {
-  if (!file.type.startsWith("image/")) throw new Error("Elige una imagen, por favor.");
+  if (!file.type.startsWith("image/")) throw new Error(tr("Elige una imagen, por favor."));
   try {
     const bitmap = await createImageBitmap(file);
     const size = 512;
@@ -209,18 +212,19 @@ async function preparePhoto(file: File): Promise<PhotoPick> {
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("sin lienzo");
+    if (!ctx) throw new Error(tr("sin lienzo"));
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
     return { base64: dataUrl.split(",")[1] ?? "", mimeType: "image/jpeg", preview: dataUrl };
   } catch {
-    if (file.size > 2_000_000) throw new Error("Esa foto es demasiado grande. Elige otra más pequeña.");
+    if (file.size > 2_000_000) throw new Error(tr("Esa foto es demasiado grande. Elige otra más pequeña."));
     const { dataBase64, mimeType } = await fileToBase64(file);
     return { base64: dataBase64, mimeType, preview: `data:${mimeType};base64,${dataBase64}` };
   }
 }
 
 export function Avatar({ name, photoUrl, size = 40 }: { name: string; photoUrl?: string | null; size?: number }) {
+  useLang();
   const [failed, setFailed] = useState(false);
   const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2)
     .map((w) => w.charAt(0).toUpperCase()).join("") || "?";
@@ -250,6 +254,7 @@ function PhotoPicker({ name, photoUrl, onPick, label, optional = true }: {
   label: string;
   optional?: boolean;
 }) {
+  useLang();
   const inputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -260,7 +265,7 @@ function PhotoPicker({ name, photoUrl, onPick, label, optional = true }: {
         <button type="button" onClick={() => inputRef.current?.click()}
           className="spring rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
           aria-label={label}>
-          {preview || photoUrl ? "Cambiar foto" : optional ? "Añadir foto (opcional)" : "Añadir foto"}
+          {preview || photoUrl ? tr("Cambiar foto") : optional ? tr("Añadir foto (opcional)") : tr("Añadir foto")}
         </button>
         {error && <p role="alert" className="mt-1 text-xs font-semibold text-[#d61c4e]">{error}</p>}
       </div>
@@ -275,7 +280,7 @@ function PhotoPicker({ name, photoUrl, onPick, label, optional = true }: {
             setError("");
             onPick(photo);
           } catch (err) {
-            setError(errText(err, "No se pudo usar esa foto."));
+            setError(errText(err, tr("No se pudo usar esa foto.")));
           }
         }} />
     </div>
@@ -334,7 +339,7 @@ type AuthState = {
 const AuthContext = createContext<AuthState | null>(null);
 export function useAuth(): AuthState {
   const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth fuera de AuthProvider");
+  if (!ctx) throw new Error(tr("useAuth fuera de AuthProvider"));
   return ctx;
 }
 
@@ -380,6 +385,7 @@ const clearOfflineCache = () => {
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  useLang();
   const queryClient = useQueryClient();
   // Arranque rápido: con sesión conocida (token + usuario guardados)
   // se entra al instante y «me» verifica en segundo plano en
@@ -406,7 +412,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   useEffect(() => {
-    const onExpired = () => signOutLocal("Tu sesión ha caducado. Entra otra vez, por favor.");
+    const onExpired = () => signOutLocal(tr("Tu sesión ha caducado. Entra otra vez, por favor."));
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [signOutLocal]);
@@ -434,7 +440,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const res = await callAction<unknown>("me", {});
         if (!alive) return;
         const me = readUser(res);
-        if (!me) throw new ApiError("Respuesta sin cuenta.", 0, "bad_shape");
+        if (!me) throw new ApiError(tr("Respuesta sin cuenta."), 0, "bad_shape");
         setUser(me);
         setNotice("");
         setStatus("in");
@@ -463,12 +469,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try { me = readUser(await callAction<unknown>("me", {})); } catch { me = null; }
     }
     if (!me) {
-      throw new Error("No se ha podido abrir tu cuenta. Vuelve a intentarlo en un momento.");
+      throw new Error(tr("No se ha podido abrir tu cuenta. Vuelve a intentarlo en un momento."));
     }
     clearOfflineCache();
     setUser(me);
     setNotice(saved ? ""
-      : "Este navegador no deja guardar la sesión: al cerrar, tendrás que entrar otra vez. Añade la web a la pantalla de inicio para que se quede guardada.");
+      : tr("Este navegador no deja guardar la sesión: al cerrar, tendrás que entrar otra vez. Añade la web a la pantalla de inicio para que se quede guardada."));
     setStatus("in");
     void queryClient.invalidateQueries();
   }, [queryClient, setUser]);
@@ -548,7 +554,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ...googleLoginArgs(idToken, inviteCode), challenge,
     });
     const appCode = isRecord(res) ? str(res.appCode) : null;
-    if (!appCode) throw new Error("Google no ha confirmado tu cuenta. Vuelve a intentarlo.");
+    if (!appCode) throw new Error(tr("Google no ha confirmado tu cuenta. Vuelve a intentarlo."));
     return appCode;
   }, []);
 
@@ -568,7 +574,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async (msg?: string) => {
     try { await callAction<unknown>("logout", {}); } catch { /* salimos igual */ }
-    signOutLocal(msg ?? "Has cerrado sesión. Hasta luego.");
+    signOutLocal(msg ?? tr("Has cerrado sesión. Hasta luego."));
   }, [signOutLocal]);
 
   return (
@@ -638,6 +644,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
   inviteCode: string;
   onError: (msg: string) => void; onInfo: (msg: string) => void;
 }) {
+  useLang();
   const { googleLogin, googleLoginForApp, exchangeGoogleAppCode } = useAuth();
   const holder = useRef<HTMLDivElement>(null);
   const [config, setConfig] = useState<GoogleConfig | null>(() => {
@@ -713,12 +720,12 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
       return;
     }
     returnRef.current = { code: ret.code, verifier: pending.verifier };
-    onInfo("Entrando con Google…");
+    onInfo(tr("Entrando con Google…"));
     void exchangeGoogleAppCode(ret.code, pending.verifier)
       .then((ask) => {
         if (ask.needsTwoFactor) {
           setNeedsTotp(true);
-          onInfo("Tu cuenta tiene verificación en dos pasos: escribe tu código para terminar de entrar.");
+          onInfo(tr("Tu cuenta tiene verificación en dos pasos: escribe tu código para terminar de entrar."));
           return;
         }
         try {
@@ -747,7 +754,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
     void loadGisScript().then((ok) => {
       if (!alive || !holder.current) return;
       if (!ok || !gis()) {
-        onError("No se ha podido cargar el botón de Google. Entra con tu correo y contraseña.");
+        onError(tr("No se ha podido cargar el botón de Google. Entra con tu correo y contraseña."));
         return;
       }
       gis()!.accounts.id.initialize({
@@ -756,16 +763,16 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
         callback: (response) => {
           const idToken = response.credential ?? "";
           if (!idToken) {
-            onError("Google no ha confirmado tu cuenta. Vuelve a intentarlo o entra con tu correo.");
+            onError(tr("Google no ha confirmado tu cuenta. Vuelve a intentarlo o entra con tu correo."));
             return;
           }
-          onInfo("Entrando con Google…");
+          onInfo(tr("Entrando con Google…"));
           if (appRequest) {
             // Venimos de la APK: código de un solo uso y vuelta a la app.
             void googleLoginForApp(
               idToken, inviteRef.current, appRequest.challenge)
               .then((appCode) => {
-                onInfo("Cuenta confirmada. Volviendo a la app…");
+                onInfo(tr("Cuenta confirmada. Volviendo a la app…"));
                 window.location.href =
                   googleAppReturnUrl(appCode, appRequest.state);
               })
@@ -777,9 +784,9 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
           void googleLogin(idToken, inviteRef.current)
             .then((ask) => {
               if (ask.needsTwoFactor) {
-                onInfo("Tu cuenta tiene verificación en dos pasos: entra con tu correo y contraseña para escribir el código.");
+                onInfo(tr("Tu cuenta tiene verificación en dos pasos: entra con tu correo y contraseña para escribir el código."));
               } else if (ask.needsEmailVerification) {
-                onInfo("Falta confirmar tu correo: entra con tu correo y contraseña y te mandamos el código.");
+                onInfo(tr("Falta confirmar tu correo: entra con tu correo y contraseña y te mandamos el código."));
               }
             })
             .catch((e: unknown) => onError(googleErrorMessage(
@@ -790,7 +797,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
       holder.current.replaceChildren();
       gis()!.accounts.id.renderButton(holder.current, {
         type: "standard", theme: "outline", size: "large",
-        text: "continue_with", shape: "pill", locale: "es",
+        text: "continue_with", shape: "pill", locale: getLang(),
         width: Math.min(400, holder.current.clientWidth || 320),
       });
     });
@@ -812,13 +819,13 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
         }));
         window.localStorage.removeItem(GOOGLE_APP_RETURN_KEY);
       } catch { /* si no se guarda, el canje fallará con aviso */ }
-      onInfo("Te abro el navegador para entrar con Google y vuelves solo a la app.");
+      onInfo(tr("Te abro el navegador para entrar con Google y vuelves solo a la app."));
       await Browser.open({
         url: googleAppWebUrl({
           state, challenge, inviteCode: inviteRef.current }),
       });
     } catch {
-      onError("No se ha podido abrir el navegador para entrar con Google. Entra con tu correo y contraseña.");
+      onError(tr("No se ha podido abrir el navegador para entrar con Google. Entra con tu correo y contraseña."));
     } finally {
       setBusy(false);
     }
@@ -828,37 +835,40 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
     <div className="mt-4">
       <div className="mb-3 flex items-center gap-3 text-xs font-bold text-[var(--dim)]">
         <span className="h-px flex-1 bg-[var(--border)]" />
-        o entra con Google
-        <span className="h-px flex-1 bg-[var(--border)]" />
+        
+{tr("o entra con Google")}
+<span className="h-px flex-1 bg-[var(--border)]" />
       </div>
       {appRequest && (
         <p role="status" className="mb-3 rounded-2xl bg-[#30d158]/16 px-4 py-3 text-center text-sm font-semibold">
-          Termina de entrar con Google y volverás solo a la app.
-        </p>
+          
+{tr("Termina de entrar con Google y volverás solo a la app.")}
+</p>
       )}
       {isNative ? (
         <button type="button" disabled={busy}
           onClick={() => void startNative()}
-          aria-label="Entrar con Google"
+          aria-label={tr("Entrar con Google")}
           className="spring mx-auto flex w-full max-w-[400px] items-center justify-center gap-3 rounded-full border border-[var(--border)] bg-white px-4 py-3 text-base font-semibold text-[#1f1f1f] shadow-sm disabled:opacity-50">
           <span aria-hidden="true" className="text-xl font-bold">
             <span className="text-[#4285f4]">G</span>
           </span>
-          {busy ? "Abriendo el navegador…" : "Continuar con Google"}
+          {busy ? tr("Abriendo el navegador…") : tr("Continuar con Google")}
         </button>
       ) : (
         <div ref={holder} className="flex justify-center"
-          aria-label="Entrar con Google" />
+          aria-label={tr("Entrar con Google")} />
       )}
       {needsTotp && (
         <div className="mt-3 space-y-2">
           <label htmlFor="google-totp" className={labelCls}>
-            Código de verificación
-          </label>
+            
+{tr("Código de verificación")}
+</label>
           <input id="google-totp" className={inputCls} value={totpCode}
             autoComplete="one-time-code" maxLength={12}
             onChange={(e) => setTotpCode(e.target.value)}
-            placeholder="Código de 6 números o de reserva" />
+            placeholder={tr("Código de 6 números o de reserva")} />
           <button type="button" disabled={busy || !totpCode.trim()}
             className="spring w-full rounded-2xl bg-[var(--accent)] py-3 font-bold text-white disabled:opacity-50"
             onClick={() => {
@@ -879,13 +889,14 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
                   e instanceof ApiError ? e.code : "")))
                 .finally(() => setBusy(false));
             }}>
-            Terminar de entrar
-          </button>
+            
+{tr("Terminar de entrar")}
+</button>
         </div>
       )}
       <p className="mt-2 text-center text-xs font-semibold text-[var(--dim)]">
-        Si te han invitado, escribe antes el código de invitación:
-        entrarás en el hogar de quien te invitó.</p>
+        
+{tr("Si te han invitado, escribe antes el código de invitación: entrarás en el hogar de quien te invitó.")}</p>
     </div>
   );
 }
@@ -893,6 +904,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
 type AuthMode = "login" | "register" | "forgot" | "reset" | "verifyEmail";
 
 export function AuthScreen() {
+  useLang();
   const { login, register, notice, clearNotice, completeAuth } = useAuth();
   const params = new URLSearchParams(window.location.search);
   const resetFromUrl = params.get("reset") ?? "";
@@ -939,35 +951,35 @@ export function AuthScreen() {
     clearNotice();
     const cleanEmail = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError("Ese correo no parece válido. Revísalo, por favor.");
+      setError(tr("Ese correo no parece válido. Revísalo, por favor."));
       return;
     }
     setBusy(true);
     try {
       if (mode === "login") {
-        if (!password) throw new Error("Escribe tu contraseña.");
-        if (needsTotp && !totpCode.trim()) throw new Error("Escribe el código de verificación de tu app de códigos.");
+        if (!password) throw new Error(tr("Escribe tu contraseña."));
+        if (needsTotp && !totpCode.trim()) throw new Error(tr("Escribe el código de verificación de tu app de códigos."));
         const ask = await login(cleanEmail, password, needsTotp ? totpCode : undefined);
         if (ask.needsTwoFactor) {
           setNeedsTotp(true);
-          setInfo("Tu cuenta tiene verificación en dos pasos: escribe el código de tu app de códigos (o un código de reserva) y toca Entrar otra vez.");
+          setInfo(tr("Tu cuenta tiene verificación en dos pasos: escribe el código de tu app de códigos (o un código de reserva) y toca Entrar otra vez."));
         } else if (ask.needsEmailVerification) {
           setMode("verifyEmail");
           setCode("");
-          setInfo(`Te hemos mandado un código de 6 números a ${cleanEmail}. Escríbelo para confirmar tu correo y entrar.`);
+          setInfo(tr("Te hemos mandado un código de 6 números a {0}. Escríbelo para confirmar tu correo y entrar.", [cleanEmail]));
         }
       } else if (mode === "register") {
-        if (!name.trim()) throw new Error("Pon tu nombre, por favor.");
-        if (password.length < 8) throw new Error("La contraseña necesita al menos 8 caracteres.");
-        if (password !== password2) throw new Error("Las dos contraseñas no coinciden.");
+        if (!name.trim()) throw new Error(tr("Pon tu nombre, por favor."));
+        if (password.length < 8) throw new Error(tr("La contraseña necesita al menos 8 caracteres."));
+        if (password !== password2) throw new Error(tr("Las dos contraseñas no coinciden."));
         const reg = await register(name, cleanEmail, password, photo, inviteCode);
         if (reg.needsEmailVerification) {
           setMode("verifyEmail");
           setCode("");
-          setInfo(`Te hemos mandado un código de 6 números a ${cleanEmail}. Escríbelo para terminar de crear tu cuenta.`);
+          setInfo(tr("Te hemos mandado un código de 6 números a {0}. Escríbelo para terminar de crear tu cuenta.", [cleanEmail]));
         }
       } else if (mode === "verifyEmail") {
-        if (!code.trim()) throw new Error("Escribe el código que te ha llegado por correo.");
+        if (!code.trim()) throw new Error(tr("Escribe el código que te ha llegado por correo."));
         const res = await callAction<unknown>("verifyEmailCode", {
           email: cleanEmail, password, code: code.trim(),
           ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
@@ -988,14 +1000,14 @@ export function AuthScreen() {
         const res = await callAction<unknown>("requestPasswordReset", { email: cleanEmail });
         setMode("reset");
         setInfo(isRecord(res) && res.emailConfigured === false
-          ? "El envío de correos todavía no está activado, así que el código no te llegará. Avisa a Pablo para que lo active."
-          : "Si ese correo tiene cuenta, te llegará un código de 6 números para cambiar la contraseña (vale 15 minutos). Revisa también el correo no deseado.");
+          ? tr("El envío de correos todavía no está activado, así que el código no te llegará. Avisa a Pablo para que lo active.")
+          : tr("Si ese correo tiene cuenta, te llegará un código de 6 números para cambiar la contraseña (vale 15 minutos). Revisa también el correo no deseado."));
       } else {
-        if (!code.trim()) throw new Error("Escribe el código que te ha llegado por correo.");
-        if (password.length < 8) throw new Error("La contraseña nueva necesita al menos 8 caracteres.");
-        if (password !== password2) throw new Error("Las dos contraseñas no coinciden.");
+        if (!code.trim()) throw new Error(tr("Escribe el código que te ha llegado por correo."));
+        if (password.length < 8) throw new Error(tr("La contraseña nueva necesita al menos 8 caracteres."));
+        if (password !== password2) throw new Error(tr("Las dos contraseñas no coinciden."));
         if (resetNeedsTotp && !totpCode.trim()) {
-          throw new Error("Escribe también el código de verificación de tu app de códigos.");
+          throw new Error(tr("Escribe también el código de verificación de tu app de códigos."));
         }
         const res = await callAction<unknown>("resetPassword", {
           email: cleanEmail, code: code.trim(), newPassword: password,
@@ -1006,7 +1018,7 @@ export function AuthScreen() {
         // antes de cambiar nada.
         if (isRecord(res) && res.needsTwoFactor === true) {
           setResetNeedsTotp(true);
-          setInfo("Tu cuenta tiene verificación en dos pasos: escribe el código de tu app de códigos y toca «Cambiar contraseña» otra vez. El código del correo sigue valiendo.");
+          setInfo(tr("Tu cuenta tiene verificación en dos pasos: escribe el código de tu app de códigos y toca «Cambiar contraseña» otra vez. El código del correo sigue valiendo."));
           return;
         }
         setPassword("");
@@ -1016,24 +1028,24 @@ export function AuthScreen() {
           await completeAuth(res);
         } else {
           setMode("login");
-          setInfo("Contraseña cambiada. Entra con la nueva, por favor.");
+          setInfo(tr("Contraseña cambiada. Entra con la nueva, por favor."));
         }
       }
     } catch (err) {
       setError(mode === "register" && err instanceof ApiError
         ? registrationErrorMessage(err.code, err.message)
-        : errText(err, "No se ha podido. Vuelve a intentarlo."));
+        : errText(err, tr("No se ha podido. Vuelve a intentarlo.")));
     } finally {
       setBusy(false);
     }
   };
 
   const titles: Record<AuthMode, { title: string; sub: string; button: string }> = {
-    login: { title: "Hola otra vez", sub: "Entra para ver tu dinero de un vistazo.", button: "Entrar" },
-    register: { title: "Crea tu cuenta", sub: "Tu nombre, tu correo y una contraseña. Si te han invitado, pon el código: entrarás en el hogar de quien te invitó.", button: "Crear cuenta" },
-    forgot: { title: "¿Has olvidado tu contraseña?", sub: "Pon tu correo y te mandamos un código para cambiarla.", button: "Mandarme el código" },
-    reset: { title: "Pon una contraseña nueva", sub: "Escribe el código que te ha llegado por correo y tu contraseña nueva.", button: "Cambiar contraseña" },
-    verifyEmail: { title: "Confirma tu correo", sub: "Te hemos mandado un código de 6 números. Escríbelo aquí para entrar.", button: "Confirmar y entrar" },
+    login: { title: tr("Hola otra vez"), sub: tr("Entra para ver tu dinero de un vistazo."), button: tr("Entrar") },
+    register: { title: tr("Crea tu cuenta"), sub: tr("Tu nombre, tu correo y una contraseña. Si te han invitado, pon el código: entrarás en el hogar de quien te invitó."), button: tr("Crear cuenta") },
+    forgot: { title: tr("¿Has olvidado tu contraseña?"), sub: tr("Pon tu correo y te mandamos un código para cambiarla."), button: tr("Mandarme el código") },
+    reset: { title: tr("Pon una contraseña nueva"), sub: tr("Escribe el código que te ha llegado por correo y tu contraseña nueva."), button: tr("Cambiar contraseña") },
+    verifyEmail: { title: tr("Confirma tu correo"), sub: tr("Te hemos mandado un código de 6 números. Escríbelo aquí para entrar."), button: tr("Confirmar y entrar") },
   };
   const t = titles[mode];
 
@@ -1048,18 +1060,21 @@ export function AuthScreen() {
               className="mb-4 rounded-[18px] shadow-lg" draggable={false} />
             <h1 className="text-3xl font-extrabold tracking-tight">MoneyFlow</h1>
             <p className="mt-2 text-sm leading-relaxed text-white/65">
-              Tu dinero claro: ingresos, gastos, ahorros y ocio, sin complicarte.
-            </p>
+              
+{tr("Tu dinero claro: ingresos, gastos, ahorros y ocio, sin complicarte.")}
+</p>
           </div>
         </section>
 
+        <div className="anim-rise mt-4 rounded-[28px] bg-[var(--surface)] p-4 shadow-sm">
+          <LanguageSelector />
+        </div>
+
         {joinPending && (
           <p role="status" className="anim-rise mt-4 rounded-[22px] bg-[#0a84ff]/14 px-4 py-3 text-sm font-semibold">
-            Tienes un código de invitación guardado (<strong>{joinPending}</strong>).
-            Si creas tu cuenta con él, entras directamente en el hogar
-            de quien te invitó. Si ya tienes cuenta, entra y únete
-            desde «Cuenta».
-          </p>
+            
+{tr("Tienes un código de invitación guardado (")}<strong>{joinPending}</strong>{tr("). Si creas tu cuenta con él, entras directamente en el hogar de quien te invitó. Si ya tienes cuenta, entra y únete desde «Cuenta».")}
+</p>
         )}
         {notice && !error && (
           <p role="status" className="anim-rise mt-4 rounded-[22px] bg-[#ff9f0a]/16 px-4 py-3 text-sm font-semibold">{notice}</p>
@@ -1073,55 +1088,57 @@ export function AuthScreen() {
             {mode === "register" && (
               <>
                 <div>
-                  <label htmlFor="auth-name" className={labelCls}>Tu nombre *</label>
+                  <label htmlFor="auth-name" className={labelCls}>{tr("Tu nombre *")}</label>
                   <input id="auth-name" className={inputCls} value={name} autoComplete="name"
                     required aria-required="true"
                     onChange={(e) => setName(e.target.value)} placeholder="Pablo" maxLength={60} />
                 </div>
-                <PhotoPicker name={name} photoUrl={null} onPick={setPhoto} label="Elegir foto de perfil" />
+                <PhotoPicker name={name} photoUrl={null} onPick={setPhoto} label={tr("Elegir foto de perfil")} />
                 <div>
                   <label htmlFor="auth-invite" className={labelCls}>
-                    Código de invitación <span className="font-semibold">
-                    (opcional, solo si te han invitado)</span></label>
+                    
+{tr("Código de invitación")} <span className="font-semibold">
+                    
+{tr("(opcional, solo si te han invitado)")}</span></label>
                   <input id="auth-invite" className={`${inputCls} uppercase`}
                     value={inviteCode} autoComplete="off" maxLength={32}
                     onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                    placeholder="Déjalo vacío para crear tu propio hogar" />
+                    placeholder={tr("Déjalo vacío para crear tu propio hogar")} />
                   <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                    Sin código creas tu cuenta individual con tu propio
-                    hogar, separado de los demás. {REGISTER_INVITE_EXPLANATION}</p>
+                    
+{tr("Sin código creas tu cuenta individual con tu propio hogar, separado de los demás.")} {tr(REGISTER_INVITE_EXPLANATION)}</p>
                 </div>
               </>
             )}
             <div>
-              <label htmlFor="auth-email" className={labelCls}>Correo electrónico *</label>
+              <label htmlFor="auth-email" className={labelCls}>{tr("Correo electrónico *")}</label>
               <input id="auth-email" className={inputCls} type="email" inputMode="email"
                 required aria-required="true"
                 autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
-                placeholder="tu@correo.es" maxLength={120} />
+                placeholder={tr("tu@correo.es")} maxLength={120} />
             </div>
             {(mode === "reset" || mode === "verifyEmail") && (
               <div>
-                <label htmlFor="auth-code" className={labelCls}>Código del correo</label>
+                <label htmlFor="auth-code" className={labelCls}>{tr("Código del correo")}</label>
                 <input id="auth-code" className={inputCls} value={code} autoComplete="one-time-code"
-                  onChange={(e) => setCode(e.target.value)} placeholder="El código que te ha llegado" maxLength={120} />
+                  onChange={(e) => setCode(e.target.value)} placeholder={tr("El código que te ha llegado")} maxLength={120} />
               </div>
             )}
             {mode !== "forgot" && mode !== "verifyEmail" && (
               <div>
                 <label htmlFor="auth-password" className={labelCls}>
-                  {mode === "reset" ? "Contraseña nueva *" : "Contraseña *"}
+                  {mode === "reset" ? tr("Contraseña nueva *") : tr("Contraseña *")}
                 </label>
                 <div className="relative">
                   <input id="auth-password" className={`${inputCls} pr-20`}
                     type={showPassword ? "text" : "password"}
                     autoComplete={mode === "login" ? "current-password" : "new-password"}
                     value={password} onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === "login" ? "Tu contraseña" : "Al menos 8 caracteres"} />
+                    placeholder={mode === "login" ? tr("Tu contraseña") : tr("Al menos 8 caracteres")} />
                   <button type="button" onClick={() => setShowPassword((v) => !v)}
                     className="spring absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-3 py-1.5 text-sm font-bold text-[var(--accent)]"
-                    aria-label={showPassword ? "Ocultar contraseña" : "Ver contraseña"}>
-                    {showPassword ? "Ocultar" : "Ver"}
+                    aria-label={showPassword ? tr("Ocultar contraseña") : tr("Ver contraseña")}>
+                    {showPassword ? tr("Ocultar") : tr("Ver")}
                   </button>
                 </div>
               </div>
@@ -1129,20 +1146,20 @@ export function AuthScreen() {
             {((mode === "login" && needsTotp) || (mode === "reset" && resetNeedsTotp)
               || (mode === "verifyEmail" && needsTotp)) && (
               <div>
-                <label htmlFor="auth-totp" className={labelCls}>Código de verificación</label>
+                <label htmlFor="auth-totp" className={labelCls}>{tr("Código de verificación")}</label>
                 <input id="auth-totp" className={inputCls} value={totpCode}
                   autoComplete="one-time-code" maxLength={12}
                   onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="Código de 6 números o de reserva" />
+                  placeholder={tr("Código de 6 números o de reserva")} />
               </div>
             )}
             {(mode === "register" || mode === "reset") && (
               <div>
-                <label htmlFor="auth-password2" className={labelCls}>Repite la contraseña</label>
+                <label htmlFor="auth-password2" className={labelCls}>{tr("Repite la contraseña")}</label>
                 <input id="auth-password2" className={inputCls}
                   type={showPassword ? "text" : "password"} autoComplete="new-password"
                   value={password2} onChange={(e) => setPassword2(e.target.value)}
-                  placeholder="La misma otra vez" />
+                  placeholder={tr("La misma otra vez")} />
               </div>
             )}
 
@@ -1156,7 +1173,7 @@ export function AuthScreen() {
             <button type="submit" disabled={busy}
               className="spring w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35 disabled:opacity-50"
               aria-label={t.button}>
-              {busy ? "Un momento… (puede tardar en abrir la primera vez)" : t.button}
+              {busy ? tr("Un momento… (puede tardar en abrir la primera vez)") : t.button}
             </button>
           </form>
           {(mode === "login" || mode === "register") && (
@@ -1175,16 +1192,16 @@ export function AuthScreen() {
                     email: email.trim(), password,
                   });
                   setInfo(isRecord(res) && res.emailVerificationSent === true
-                    ? "Código nuevo mandado. Revisa tu correo (y el no deseado)."
-                    : "No se ha podido mandar el código ahora. Espera un poco y prueba otra vez.");
+                    ? tr("Código nuevo mandado. Revisa tu correo (y el no deseado).")
+                    : tr("No se ha podido mandar el código ahora. Espera un poco y prueba otra vez."));
                 } catch (err) {
-                  setError(errText(err, "No se ha podido mandar el código."));
+                  setError(errText(err, tr("No se ha podido mandar el código.")));
                 } finally {
                   setResending(false);
                 }
               }}
               className="spring mt-3 w-full py-1.5 text-sm font-bold text-[var(--accent)] disabled:opacity-50">
-              {resending ? "Mandando…" : "No me llega: mandarme otro código"}
+              {resending ? tr("Mandando…") : tr("No me llega: mandarme otro código")}
             </button>
           )}
           <div className="mt-5 space-y-1 text-center text-sm font-semibold">
@@ -1192,68 +1209,74 @@ export function AuthScreen() {
               <>
                 <button type="button" onClick={() => switchMode("forgot")}
                   className="spring block w-full py-1.5 text-[var(--accent)]">
-                  He olvidado mi contraseña
-                </button>
+                  
+{tr("He olvidado mi contraseña")}
+</button>
                 <button type="button" onClick={() => switchMode("register")}
                   className="spring block w-full py-1.5 text-[var(--accent)]">
-                  Todavía no tengo cuenta: crear una
-                </button>
+                  
+{tr("Todavía no tengo cuenta: crear una")}
+</button>
               </>
             )}
             {mode !== "login" && (
               <button type="button" onClick={() => switchMode("login")}
                 className="spring block w-full py-1.5 text-[var(--accent)]">
-                Ya tengo cuenta: entrar
-              </button>
+                
+{tr("Ya tengo cuenta: entrar")}
+</button>
             )}
             {mode === "forgot" && (
               <button type="button" onClick={() => switchMode("reset")}
                 className="spring block w-full py-1.5 text-[var(--accent)]">
-                Ya tengo el código
-              </button>
+                
+{tr("Ya tengo el código")}
+</button>
             )}
           </div>
         </section>
 
         <p className="mt-4 px-2 text-center text-xs leading-relaxed text-[var(--dim)]">
-          Tus finanzas se guardan en tu hogar: si compartes el código de invitación,
-          la otra persona verá las mismas finanzas que tú.
-        </p>
+          
+{tr("Tus finanzas se guardan en tu hogar: si compartes el código de invitación, la otra persona verá las mismas finanzas que tú.")}
+</p>
       </main>
     </div>
   );
 }
 
 export function SessionUnreachable() {
+  useLang();
   const { retrySession } = useAuth();
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-6 text-[var(--text)]">
       <div className="max-w-sm text-center">
         <img src="./icons/icon-192.png" alt="" width={72} height={72}
           className="mx-auto rounded-[20px] shadow-lg" draggable={false} />
-        <p role="status" className="mt-4 font-bold">Tu sesión sigue guardada</p>
+        <p role="status" className="mt-4 font-bold">{tr("Tu sesión sigue guardada")}</p>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Ahora mismo no se puede conectar (puede estar abriendo la
-          primera vez). No tienes que entrar otra vez: espera un poco
-          y reinténtalo.
-        </p>
+          
+{tr("Ahora mismo no se puede conectar (puede estar abriendo la primera vez). No tienes que entrar otra vez: espera un poco y reinténtalo.")}
+</p>
         <button type="button" onClick={retrySession}
           className="spring mt-5 rounded-full bg-[var(--accent)] px-6 py-3 font-bold text-white shadow-lg">
-          Reintentar
-        </button>
+          
+{tr("Reintentar")}
+</button>
       </div>
     </div>
   );
 }
 
 export function AuthLoading() {
+  useLang();
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-6 text-[var(--text)]">
       <div className="text-center">
         <img src="./icons/icon-192.png" alt="" width={72} height={72}
           className="mx-auto rounded-[20px] shadow-lg" draggable={false} />
-        <p role="status" className="mt-4 font-bold">Abriendo tus finanzas…</p>
-        <p className="mt-1 text-sm text-[var(--dim)]">La primera vez puede tardar un poco en abrir.</p>
+        <p role="status" className="mt-4 font-bold">{tr("Abriendo tus finanzas…")}</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">{tr("La primera vez puede tardar un poco en abrir.")}</p>
       </div>
     </div>
   );
@@ -1262,6 +1285,7 @@ export function AuthLoading() {
 // ---------- Sección «Cuenta» ----------
 
 export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) {
+  useLang();
   const { user, logout, setUser } = useAuth();
   const queryClient = useQueryClient();
 
@@ -1365,7 +1389,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       const res = await callWithFallback("listHouseholds", {}, "getHousehold", {});
       applyHouseholds(res);
     } catch (e) {
-      setHouseholdError(errText(e, "No se ha podido cargar tu hogar."));
+      setHouseholdError(errText(e, tr("No se ha podido cargar tu hogar.")));
     } finally {
       setHouseholdLoading(false);
     }
@@ -1396,7 +1420,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     setProfileMsg("");
     setProfileError("");
     if (!profileName.trim()) {
-      setProfileError("Pon tu nombre, por favor.");
+      setProfileError(tr("Pon tu nombre, por favor."));
       return;
     }
     setSavingProfile(true);
@@ -1414,10 +1438,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         photoUrl: profilePhoto ? profilePhoto.preview : user.photoUrl,
       });
       setProfilePhoto(null);
-      setProfileMsg("Perfil guardado.");
+      setProfileMsg(tr("Perfil guardado."));
       void loadHousehold();
     } catch (e) {
-      setProfileError(errText(e, "No se ha podido guardar el perfil."));
+      setProfileError(errText(e, tr("No se ha podido guardar el perfil.")));
     } finally {
       setSavingProfile(false);
     }
@@ -1426,9 +1450,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const changePassword = async () => {
     setPwMsg("");
     setPwError("");
-    if (!currentPw) { setPwError("Escribe tu contraseña actual."); return; }
-    if (newPw.length < 8) { setPwError("La contraseña nueva necesita al menos 8 caracteres."); return; }
-    if (newPw !== newPw2) { setPwError("Las dos contraseñas nuevas no coinciden."); return; }
+    if (!currentPw) { setPwError(tr("Escribe tu contraseña actual.")); return; }
+    if (newPw.length < 8) { setPwError(tr("La contraseña nueva necesita al menos 8 caracteres.")); return; }
+    if (newPw !== newPw2) { setPwError(tr("Las dos contraseñas nuevas no coinciden.")); return; }
     setPwBusy(true);
     try {
       await callAction<unknown>("changePassword", {
@@ -1437,9 +1461,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setCurrentPw("");
       setNewPw("");
       setNewPw2("");
-      setPwMsg("Contraseña cambiada. Se han cerrado las sesiones de tus otros dispositivos y te hemos mandado un aviso a tu correo.");
+      setPwMsg(tr("Contraseña cambiada. Se han cerrado las sesiones de tus otros dispositivos y te hemos mandado un aviso a tu correo."));
     } catch (e) {
-      setPwError(errText(e, "No se ha podido cambiar la contraseña."));
+      setPwError(errText(e, tr("No se ha podido cambiar la contraseña.")));
     } finally {
       setPwBusy(false);
     }
@@ -1448,18 +1472,18 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const startTwoFactor = async () => {
     setTwoFactorMsg("");
     setTwoFactorError("");
-    if (!twoFactorPw) { setTwoFactorError("Escribe tu contraseña para activar la verificación en dos pasos."); return; }
+    if (!twoFactorPw) { setTwoFactorError(tr("Escribe tu contraseña para activar la verificación en dos pasos.")); return; }
     setTwoFactorBusy(true);
     try {
       const res = await callAction<unknown>("setupTwoFactor", { password: twoFactorPw });
       const secret = isRecord(res) ? str(res.secret) : null;
       const url = isRecord(res) ? str(res.otpauthUrl) : null;
-      if (!secret) throw new Error("No se ha podido crear la clave de activación. Vuelve a intentarlo.");
+      if (!secret) throw new Error(tr("No se ha podido crear la clave de activación. Vuelve a intentarlo."));
       setTotpSecret(secret);
       setTotpUrl(url ?? "");
-      setTwoFactorMsg("Añade la clave a tu app de códigos (Google Authenticator, 1Password…) y escribe abajo el código de 6 números que te enseñe. La clave caduca en 15 minutos.");
+      setTwoFactorMsg(tr("Añade la clave a tu app de códigos (Google Authenticator, 1Password…) y escribe abajo el código de 6 números que te enseñe. La clave caduca en 15 minutos."));
     } catch (e) {
-      setTwoFactorError(errText(e, "No se ha podido empezar la activación."));
+      setTwoFactorError(errText(e, tr("No se ha podido empezar la activación.")));
     } finally {
       setTwoFactorBusy(false);
     }
@@ -1468,7 +1492,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const confirmTwoFactor = async () => {
     setTwoFactorMsg("");
     setTwoFactorError("");
-    if (!totpCodeInput.trim()) { setTwoFactorError("Escribe el código de 6 números de tu app de códigos."); return; }
+    if (!totpCodeInput.trim()) { setTwoFactorError(tr("Escribe el código de 6 números de tu app de códigos.")); return; }
     setTwoFactorBusy(true);
     try {
       const res = await callAction<unknown>("enableTwoFactor", {
@@ -1482,9 +1506,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setTotpUrl("");
       setTotpCodeInput("");
       setTwoFactorPw("");
-      setTwoFactorMsg("Verificación en dos pasos activada. Guarda los códigos de reserva de abajo en papel: si pierdes el móvil, con uno de ellos puedes entrar. Te hemos mandado un aviso a tu correo.");
+      setTwoFactorMsg(tr("Verificación en dos pasos activada. Guarda los códigos de reserva de abajo en papel: si pierdes el móvil, con uno de ellos puedes entrar. Te hemos mandado un aviso a tu correo."));
     } catch (e) {
-      setTwoFactorError(errText(e, "No se ha podido activar. Revisa el código y prueba otra vez."));
+      setTwoFactorError(errText(e, tr("No se ha podido activar. Revisa el código y prueba otra vez.")));
     } finally {
       setTwoFactorBusy(false);
     }
@@ -1493,8 +1517,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const disableTwoFactor = async () => {
     setTwoFactorMsg("");
     setTwoFactorError("");
-    if (!twoFactorPw) { setTwoFactorError("Escribe tu contraseña."); return; }
-    if (!totpCodeInput.trim()) { setTwoFactorError("Escribe el código de tu app de códigos o un código de reserva."); return; }
+    if (!twoFactorPw) { setTwoFactorError(tr("Escribe tu contraseña.")); return; }
+    if (!totpCodeInput.trim()) { setTwoFactorError(tr("Escribe el código de tu app de códigos o un código de reserva.")); return; }
     setTwoFactorBusy(true);
     try {
       await callAction<unknown>("disableTwoFactor", {
@@ -1504,9 +1528,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setRecoveryCodes([]);
       setTotpCodeInput("");
       setTwoFactorPw("");
-      setTwoFactorMsg("Verificación en dos pasos desactivada y códigos de reserva borrados. Te hemos mandado un aviso a tu correo.");
+      setTwoFactorMsg(tr("Verificación en dos pasos desactivada y códigos de reserva borrados. Te hemos mandado un aviso a tu correo."));
     } catch (e) {
-      setTwoFactorError(errText(e, "No se ha podido desactivar. Revisa la contraseña y el código."));
+      setTwoFactorError(errText(e, tr("No se ha podido desactivar. Revisa la contraseña y el código.")));
     } finally {
       setTwoFactorBusy(false);
     }
@@ -1515,8 +1539,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const regenerateRecovery = async () => {
     setTwoFactorMsg("");
     setTwoFactorError("");
-    if (!twoFactorPw) { setTwoFactorError("Escribe tu contraseña."); return; }
-    if (!totpCodeInput.trim()) { setTwoFactorError("Escribe el código de tu app de códigos."); return; }
+    if (!twoFactorPw) { setTwoFactorError(tr("Escribe tu contraseña.")); return; }
+    if (!totpCodeInput.trim()) { setTwoFactorError(tr("Escribe el código de tu app de códigos.")); return; }
     setTwoFactorBusy(true);
     try {
       const res = await callAction<unknown>("regenerateRecoveryCodes", {
@@ -1528,9 +1552,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setUser({ ...user, recoveryCodesLeft: codes.length || 8 });
       setTotpCodeInput("");
       setTwoFactorPw("");
-      setTwoFactorMsg("Códigos de reserva nuevos creados: los anteriores ya no valen. Guárdalos en papel.");
+      setTwoFactorMsg(tr("Códigos de reserva nuevos creados: los anteriores ya no valen. Guárdalos en papel."));
     } catch (e) {
-      setTwoFactorError(errText(e, "No se han podido crear códigos nuevos."));
+      setTwoFactorError(errText(e, tr("No se han podido crear códigos nuevos.")));
     } finally {
       setTwoFactorBusy(false);
     }
@@ -1538,14 +1562,14 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
 
   const deleteAccount = async () => {
     setDeleteError("");
-    if (!deletePw) { setDeleteError("Escribe tu contraseña para borrar la cuenta."); return; }
+    if (!deletePw) { setDeleteError(tr("Escribe tu contraseña para borrar la cuenta.")); return; }
     setDeleteBusy(true);
     try {
       await callAction<unknown>("deleteAccount",
         { password: deletePw, totpCode: sensitiveTotp.trim() || undefined });
-      await logout("Tu cuenta se ha borrado. Hasta luego.");
+      await logout(tr("Tu cuenta se ha borrado. Hasta luego."));
     } catch (e) {
-      setDeleteError(errText(e, "No se ha podido borrar la cuenta."));
+      setDeleteError(errText(e, tr("No se ha podido borrar la cuenta.")));
       setDeleteBusy(false);
     }
   };
@@ -1553,15 +1577,15 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const verifyMyEmail = async () => {
     setEmailVerifyMsg("");
     setEmailVerifyError("");
-    if (!emailCode.trim()) { setEmailVerifyError("Escribe el código de 6 números."); return; }
+    if (!emailCode.trim()) { setEmailVerifyError(tr("Escribe el código de 6 números.")); return; }
     setEmailVerifyBusy(true);
     try {
       await callAction<unknown>("verifyEmailCode", { code: emailCode.trim() });
       setUser({ ...user, emailVerified: true });
       setEmailCode("");
-      setEmailVerifyMsg("Correo confirmado. Gracias.");
+      setEmailVerifyMsg(tr("Correo confirmado. Gracias."));
     } catch (e) {
-      setEmailVerifyError(errText(e, "No se ha podido confirmar. Revisa el código."));
+      setEmailVerifyError(errText(e, tr("No se ha podido confirmar. Revisa el código.")));
     } finally {
       setEmailVerifyBusy(false);
     }
@@ -1572,15 +1596,15 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     setEmailChangeError("");
     const clean = newEmail.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
-      setEmailChangeError("Ese correo no parece válido. Revísalo, por favor.");
+      setEmailChangeError(tr("Ese correo no parece válido. Revísalo, por favor."));
       return;
     }
     if (clean.toLowerCase() === user.email.toLowerCase()) {
-      setEmailChangeError("Ese ya es tu correo.");
+      setEmailChangeError(tr("Ese ya es tu correo."));
       return;
     }
     if (!newEmailPw) {
-      setEmailChangeError("Escribe tu contraseña para confirmar el cambio.");
+      setEmailChangeError(tr("Escribe tu contraseña para confirmar el cambio."));
       return;
     }
     if (!confirmNewEmail) { setConfirmNewEmail(true); return; }
@@ -1597,16 +1621,15 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setNewEmailPw("");
       setConfirmNewEmail(false);
       setEmailChangeMsg(
-        `Correo cambiado a ${clean}. A partir de ahora entra con ese correo`
-        + (isRecord(res) && res.needsEmailVerification === true
-          ? "; te hemos mandado un código para confirmarlo."
-          : "."));
+        tr("Correo cambiado a {0}. A partir de ahora entra con ese correo{1}", [clean, (isRecord(res) && res.needsEmailVerification === true
+          ? tr("; te hemos mandado un código para confirmarlo.")
+          : ".")]));
     } catch (e) {
       setEmailChangeError(e instanceof ApiError
         && (e.code === "unknown_action" || e.status === 404)
-        ? "Cambiar el correo todavía no está listo. Tu correo sigue siendo el de arriba."
+        ? tr("Cambiar el correo todavía no está listo. Tu correo sigue siendo el de arriba.")
         : friendlyErrorMessage(e instanceof Error ? e.message : "",
-            "No se ha podido cambiar el correo. Revisa tu contraseña y vuelve a intentarlo."));
+            tr("No se ha podido cambiar el correo. Revisa tu contraseña y vuelve a intentarlo.")));
     } finally {
       setEmailChangeBusy(false);
     }
@@ -1619,10 +1642,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     try {
       const res = await callAction<unknown>("resendEmailVerification", {});
       setEmailVerifyMsg(isRecord(res) && res.emailVerificationSent === true
-        ? "Código mandado a tu correo. Revisa también el no deseado."
-        : "Ahora mismo el correo de la app no puede llegar a todo el mundo, así que el código puede no llegarte. No pasa nada: puedes seguir usando la app y confirmarlo más adelante.");
+        ? tr("Código mandado a tu correo. Revisa también el no deseado.")
+        : tr("Ahora mismo el correo de la app no puede llegar a todo el mundo, así que el código puede no llegarte. No pasa nada: puedes seguir usando la app y confirmarlo más adelante."));
     } catch (e) {
-      setEmailVerifyError(errText(e, "No se ha podido mandar el código."));
+      setEmailVerifyError(errText(e, tr("No se ha podido mandar el código.")));
     } finally {
       setEmailVerifyBusy(false);
     }
@@ -1630,13 +1653,13 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
 
   const logoutAll = async () => {
     setLogoutAllError("");
-    if (!logoutAllPw) { setLogoutAllError("Escribe tu contraseña para confirmar."); return; }
+    if (!logoutAllPw) { setLogoutAllError(tr("Escribe tu contraseña para confirmar.")); return; }
     setLogoutAllBusy(true);
     try {
       await callAction<unknown>("logoutAllSessions", { password: logoutAllPw });
-      await logout("Has cerrado sesión en todos tus dispositivos. Entra otra vez con tu contraseña.");
+      await logout(tr("Has cerrado sesión en todos tus dispositivos. Entra otra vez con tu contraseña."));
     } catch (e) {
-      setLogoutAllError(errText(e, "No se ha podido cerrar sesión en todos los dispositivos."));
+      setLogoutAllError(errText(e, tr("No se ha podido cerrar sesión en todos los dispositivos.")));
       setLogoutAllBusy(false);
     }
   };
@@ -1648,9 +1671,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     try {
       const res = await callAction<unknown>("switchHousehold", { householdId: Number(id) });
       const active = afterHouseholdChange(res);
-      setHouseMsg(active ? `Ahora estás en «${active.name}».` : "Hogar cambiado.");
+      setHouseMsg(active ? tr("Ahora estás en «{0}».", [active.name]) : tr("Hogar cambiado."));
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido cambiar de hogar."));
+      setHouseError(errText(e, tr("No se ha podido cambiar de hogar.")));
     } finally {
       setHouseBusy(false);
     }
@@ -1660,15 +1683,15 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     const name = newHouseholdName.trim();
     setHouseMsg("");
     setHouseError("");
-    if (!name) { setHouseError("Pon un nombre al hogar nuevo, por ejemplo «Casa de mamá»."); return; }
+    if (!name) { setHouseError(tr("Pon un nombre al hogar nuevo, por ejemplo «Casa de mamá».")); return; }
     setHouseBusy(true);
     try {
       const res = await callAction<unknown>("createHousehold", { name });
       const active = afterHouseholdChange(res);
       setNewHouseholdName("");
-      setHouseMsg(active ? `Hogar «${active.name}» creado y estás en él. Tus otros hogares siguen arriba para cambiar cuando quieras.` : "Hogar creado.");
+      setHouseMsg(active ? tr("Hogar «{0}» creado y estás en él. Tus otros hogares siguen arriba para cambiar cuando quieras.", [active.name]) : tr("Hogar creado."));
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido crear el hogar."));
+      setHouseError(errText(e, tr("No se ha podido crear el hogar.")));
     } finally {
       setHouseBusy(false);
     }
@@ -1678,16 +1701,16 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     const name = renameName.trim();
     setHouseMsg("");
     setHouseError("");
-    if (!name || householdIdNum === null) { setHouseError("Pon un nombre al hogar."); return; }
+    if (!name || householdIdNum === null) { setHouseError(tr("Pon un nombre al hogar.")); return; }
     setHouseBusy(true);
     try {
       const res = await callAction<unknown>("renameHousehold", {
         householdId: householdIdNum, name,
       });
       applyHouseholds(res);
-      setHouseMsg("Nombre del hogar guardado.");
+      setHouseMsg(tr("Nombre del hogar guardado."));
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido cambiar el nombre del hogar."));
+      setHouseError(errText(e, tr("No se ha podido cambiar el nombre del hogar.")));
     } finally {
       setHouseBusy(false);
     }
@@ -1715,16 +1738,16 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         } else throw e;
       }
       const invite = readInvite(res);
-      if (!invite.code) throw new Error("No se ha podido crear el código de invitación. Vuelve a intentarlo.");
+      if (!invite.code) throw new Error(tr("No se ha podido crear el código de invitación. Vuelve a intentarlo."));
       setInviteCode(invite.code);
       setInviteJoinUrl(invite.joinUrl ?? "");
       setInviteExpiresAt(invite.expiresAt);
       setInviteOneUse(oneUse);
       setHouseMsg(oneUse
-        ? `Código de un solo uso creado en «${inviteLevelLabel(inviteLevel).toLowerCase()}»: quien lo use entrará en este hogar con ese nivel y el código dejará de valer.`
-        : "Código creado. Ojo: todavía no se puede fijar el nivel al invitar ni que sea de un solo uso; revisa el nivel de quien entre en la lista de arriba.");
+        ? tr("Código de un solo uso creado en «{0}»: quien lo use entrará en este hogar con ese nivel y el código dejará de valer.", [inviteLevelLabel(inviteLevel).toLowerCase()])
+        : tr("Código creado. Ojo: todavía no se puede fijar el nivel al invitar ni que sea de un solo uso; revisa el nivel de quien entre en la lista de arriba."));
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido crear el código."));
+      setHouseError(errText(e, tr("No se ha podido crear el código.")));
     } finally {
       setInviteBusy(false);
     }
@@ -1737,17 +1760,16 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
 
   const shareInvite = async () => {
     const expiry = inviteExpiresAt
-      ? `\nVale hasta el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.`
+      ? tr("\nVale hasta el {0}.", [new Date(inviteExpiresAt).toLocaleDateString(localeTag(), { day: "numeric", month: "long" })])
       : "";
-    const text = `Únete a mi hogar en MoneyFlow con este código: ${inviteCode}\n${inviteLink}${expiry}`
-      + (inviteOneUse
-        ? `\nEntrarás en «${inviteLevelLabel(inviteLevel).toLowerCase()}» y el código es de un solo uso.`
-        : "");
+    const text = tr("Únete a mi hogar en MoneyFlow con este código: {0}\n{1}{2}{3}", [inviteCode, inviteLink, expiry, (inviteOneUse
+        ? tr("\nEntrarás en «{0}» y el código es de un solo uso.", [inviteLevelLabel(inviteLevel).toLowerCase()])
+        : "")]);
     if (navigator.share) {
       try { await navigator.share({ title: "MoneyFlow", text }); return; }
       catch { /* si cancela, ofrecemos copiar */ }
     }
-    onFlash(await copyText(text) ? "Invitación copiada: pégala donde quieras" : "No se ha podido copiar");
+    onFlash(await copyText(text) ? tr("Invitación copiada: pégala donde quieras") : tr("No se ha podido copiar"));
   };
 
   const joinHousehold = async () => {
@@ -1755,7 +1777,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     setHouseMsg("");
     setHouseError("");
     if (!code) {
-      setHouseError("Escribe el código de invitación que te han pasado.");
+      setHouseError(tr("Escribe el código de invitación que te han pasado."));
       return;
     }
     setJoinBusy(true);
@@ -1765,13 +1787,13 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       setJoinCode("");
       const active = afterHouseholdChange(res);
       setHouseMsg(active
-        ? `Ya estás en «${active.name}». Ahora veis las mismas finanzas. Tu hogar de antes sigue arriba, en «Tus hogares».`
-        : "Ya estás en el hogar. Ahora veis las mismas finanzas.");
+        ? tr("Ya estás en «{0}». Ahora veis las mismas finanzas. Tu hogar de antes sigue arriba, en «Tus hogares».", [active.name])
+        : tr("Ya estás en el hogar. Ahora veis las mismas finanzas."));
     } catch (e) {
       setHouseError(e instanceof ApiError
-        && (e.code === "invalid_invite" || /invitaci|código/i.test(e.message))
-        ? `${INVALID_INVITE_MESSAGE}. Pide uno nuevo a quien te invitó.`
-        : errText(e, "No se ha podido unir al hogar con ese código."));
+        && (e.code === "invalid_invite" || /invitaci|código|invite|invitation|invitasjon|kode/i.test(e.message))
+        ? tr("{0}. Pide uno nuevo a quien te invitó.", [tr(INVALID_INVITE_MESSAGE)])
+        : errText(e, tr("No se ha podido unir al hogar con ese código.")));
     } finally {
       setJoinBusy(false);
     }
@@ -1786,10 +1808,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         householdIdNum !== null ? { householdId: householdIdNum } : {});
       const active = afterHouseholdChange(res);
       setHouseMsg(active
-        ? `Has salido del hogar. Ahora estás en «${active.name}». El código de invitación de aquel hogar ha cambiado, así que lo que conocías ya no vale.`
-        : "Has salido del hogar.");
+        ? tr("Has salido del hogar. Ahora estás en «{0}». El código de invitación de aquel hogar ha cambiado, así que lo que conocías ya no vale.", [active.name])
+        : tr("Has salido del hogar."));
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido salir del hogar."));
+      setHouseError(errText(e, tr("No se ha podido salir del hogar.")));
     } finally {
       setLeaveBusy(false);
     }
@@ -1814,11 +1836,11 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         await loadHousehold();
       }
       setHouseMsg(level === "read"
-        ? `${member.name} ahora está en «solo mirar»: verá las finanzas pero no podrá apuntar ni borrar.`
-        : `${member.name} ahora puede apuntar en este hogar.`);
+        ? tr("{0} ahora está en «solo mirar»: verá las finanzas pero no podrá apuntar ni borrar.", [member.name])
+        : tr("{0} ahora puede apuntar en este hogar.", [member.name]));
       try { window.dispatchEvent(new Event(HOUSEHOLD_CHANGED_EVENT)); } catch { /* nada */ }
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido cambiar el nivel de esa persona."));
+      setHouseError(errText(e, tr("No se ha podido cambiar el nivel de esa persona.")));
     } finally {
       setAccessBusyId(null);
     }
@@ -1835,9 +1857,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       });
       const name = confirmRemove.name;
       afterHouseholdChange(res);
-      setHouseMsg(`${name} ya no está en el hogar. El código de invitación ha cambiado solo, así que no podrá volver con lo que conocía.`);
+      setHouseMsg(tr("{0} ya no está en el hogar. El código de invitación ha cambiado solo, así que no podrá volver con lo que conocía.", [name]));
     } catch (e) {
-      setHouseError(errText(e, "No se ha podido echar a esa persona del hogar."));
+      setHouseError(errText(e, tr("No se ha podido echar a esa persona del hogar.")));
     } finally {
       setRemoveBusy(false);
     }
@@ -1849,30 +1871,32 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
 
   return (
     <div className="anim-tab space-y-4">
-      <section aria-label="Tu perfil" className={cardCls}>
-        <h2 className="text-lg font-extrabold tracking-tight">Tu cuenta</h2>
+      <section aria-label={tr("Tu perfil")} className={cardCls}>
+        <h2 className="text-lg font-extrabold tracking-tight">{tr("Tu cuenta")}</h2>
         <div className="mt-4">
           <PhotoPicker name={profileName || user.name} photoUrl={user.photoUrl}
-            onPick={setProfilePhoto} label="Cambiar foto de perfil" optional={false} />
+            onPick={setProfilePhoto} label={tr("Cambiar foto de perfil")} optional={false} />
         </div>
         <div className="mt-4 space-y-4">
           <div>
-            <label htmlFor="profile-name" className={labelCls}>Tu nombre</label>
+            <label htmlFor="profile-name" className={labelCls}>{tr("Tu nombre")}</label>
             <input id="profile-name" className={inputCls} value={profileName} autoComplete="name"
               onChange={(e) => setProfileName(e.target.value)} maxLength={60} />
           </div>
           <div>
-            <span className={labelCls}>Correo electrónico</span>
+            <span className={labelCls}>{tr("Correo electrónico")}</span>
             <p className="rounded-2xl bg-[var(--surface-2)] px-4 py-3.5 font-semibold">{user.email}</p>
             <div className="mt-3 space-y-2">
               <label htmlFor="new-email" className={labelCls}>
-                Cambiar correo</label>
+                
+{tr("Cambiar correo")}</label>
               <input id="new-email" className={inputCls} type="email"
                 inputMode="email" autoComplete="email" value={newEmail}
                 onChange={(e) => { setNewEmail(e.target.value); setConfirmNewEmail(false); }}
-                placeholder="tu-nuevo@correo.es" maxLength={120} />
+                placeholder={tr("tu-nuevo@correo.es")} maxLength={120} />
               <label htmlFor="new-email-password" className={labelCls}>
-                Tu contraseña para confirmar</label>
+                
+{tr("Tu contraseña para confirmar")}</label>
               <input id="new-email-password" className={inputCls}
                 type="password" autoComplete="current-password"
                 value={newEmailPw}
@@ -1880,7 +1904,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
               {user.twoFactorEnabled && (
                 <>
                   <label htmlFor="new-email-totp" className={labelCls}>
-                    Código de tu app de códigos</label>
+                    
+{tr("Código de tu app de códigos")}</label>
                   <input id="new-email-totp" className={inputCls}
                     inputMode="numeric" autoComplete="one-time-code"
                     value={sensitiveTotp}
@@ -1890,19 +1915,18 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
               )}
               {confirmNewEmail && (
                 <p role="alert" className="rounded-2xl bg-[#ff9f0a]/14 px-4 py-3 text-sm font-semibold">
-                  ¿Seguro? Tu correo pasará a ser {newEmail.trim()} y
-                  entrarás con él. El de ahora ({user.email}) dejará de
-                  servir para entrar.</p>
+                  
+{tr("¿Seguro? Tu correo pasará a ser")} {newEmail.trim()}  {tr("y entrarás con él. El de ahora (")}{user.email}{tr(") dejará de servir para entrar.")}</p>
               )}
               {emailChangeMsg && <p role="status" className={msgCls}>{emailChangeMsg}</p>}
               {emailChangeError && <p role="alert" className={errCls}>{emailChangeError}</p>}
               <button type="button" disabled={emailChangeBusy}
                 onClick={() => void changeEmail()}
                 className="spring w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold disabled:opacity-50"
-                aria-label="Cambiar mi correo">
-                {emailChangeBusy ? "Cambiando…"
-                  : confirmNewEmail ? "Sí, cambiar mi correo"
-                  : "Cambiar correo"}</button>
+                aria-label={tr("Cambiar mi correo")}>
+                {emailChangeBusy ? tr("Cambiando…")
+                  : confirmNewEmail ? tr("Sí, cambiar mi correo")
+                  : tr("Cambiar correo")}</button>
             </div>
           </div>
         </div>
@@ -1910,32 +1934,32 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         {profileError && <p role="alert" className={errCls}>{profileError}</p>}
         <button type="button" disabled={savingProfile} onClick={() => void saveProfile()}
           className="spring mt-4 w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35 disabled:opacity-50"
-          aria-label="Guardar perfil">
-          {savingProfile ? "Guardando…" : "Guardar perfil"}
+          aria-label={tr("Guardar perfil")}>
+          {savingProfile ? tr("Guardando…") : tr("Guardar perfil")}
         </button>
         {user.emailVerified === false && !emailBannerDismissed && (
           <div className="anim-rise mt-4 rounded-[22px] bg-[#ff9f0a]/14 p-4">
             <p className="text-sm font-semibold">
-              Tu correo está por confirmar. Si te llega un código de 6 números a {user.email},
-              escríbelo aquí. Si no te llega, no pasa nada: puedes seguir usando la app
-              y confirmarlo más adelante.
-            </p>
+              
+{tr("Tu correo está por confirmar. Si te llega un código de 6 números a")} {user.email}{tr(", escríbelo aquí. Si no te llega, no pasa nada: puedes seguir usando la app y confirmarlo más adelante.")}
+</p>
             <div className="mt-3 flex gap-2">
-              <label htmlFor="my-email-code" className="sr-only">Código de confirmación de tu correo</label>
+              <label htmlFor="my-email-code" className="sr-only">{tr("Código de confirmación de tu correo")}</label>
               <input id="my-email-code" className={`${inputCls} min-w-0 flex-1`} inputMode="numeric"
                 autoComplete="one-time-code" maxLength={6} value={emailCode}
-                onChange={(e) => setEmailCode(e.target.value)} placeholder="Código de 6 números" />
+                onChange={(e) => setEmailCode(e.target.value)} placeholder={tr("Código de 6 números")} />
               <button type="button" disabled={emailVerifyBusy} onClick={() => void verifyMyEmail()}
                 className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
-                aria-label="Confirmar mi correo con el código">
-                {emailVerifyBusy ? "…" : "Confirmar"}
+                aria-label={tr("Confirmar mi correo con el código")}>
+                {emailVerifyBusy ? "…" : tr("Confirmar")}
               </button>
             </div>
             <div className="mt-2 flex gap-2 text-sm font-bold">
               <button type="button" disabled={emailVerifyBusy} onClick={() => void resendMyEmailCode()}
                 className="spring py-1 text-[var(--accent)] disabled:opacity-50">
-                Mandarme el código
-              </button>
+                
+{tr("Mandarme el código")}
+</button>
               <button type="button"
                 onClick={() => {
                   setEmailBannerDismissed(true);
@@ -1945,8 +1969,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                   } catch { /* nada */ }
                 }}
                 className="spring py-1 text-[var(--dim)]">
-                Ahora no
-              </button>
+                
+{tr("Ahora no")}
+</button>
             </div>
             {emailVerifyMsg && <p role="status" className={msgCls}>{emailVerifyMsg}</p>}
             {emailVerifyError && <p role="alert" className={errCls}>{emailVerifyError}</p>}
@@ -1956,46 +1981,51 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           <p role="status" className={msgCls}>{emailVerifyMsg}</p>
         )}
         <p className="mt-4 text-xs leading-relaxed text-[var(--dim)]">
-          Tu sesión dura 90 días en este dispositivo. Si pierdes el móvil o quieres
-          echar a todo el mundo de tu cuenta, cierra sesión en todos los dispositivos.
-        </p>
+          
+{tr("Tu sesión dura 90 días en este dispositivo. Si pierdes el móvil o quieres echar a todo el mundo de tu cuenta, cierra sesión en todos los dispositivos.")}
+</p>
         {!confirmLogout ? (
           <button type="button" onClick={() => setConfirmLogout(true)}
             className="spring mt-3 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold"
-            aria-label="Cerrar sesión">
-            Cerrar sesión
-          </button>
+            aria-label={tr("Cerrar sesión")}>
+            
+{tr("Cerrar sesión")}
+</button>
         ) : (
           <div className="anim-rise mt-3 rounded-[22px] bg-[#ff9f0a]/14 p-4" role="alert">
-            <p className="text-sm font-semibold">¿Seguro que quieres cerrar sesión en este dispositivo?</p>
+            <p className="text-sm font-semibold">{tr("¿Seguro que quieres cerrar sesión en este dispositivo?")}</p>
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => void logout()}
                 className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white"
-                aria-label="Sí, cerrar sesión">
-                Sí, cerrar sesión
-              </button>
+                aria-label={tr("Sí, cerrar sesión")}>
+                
+{tr("Sí, cerrar sesión")}
+</button>
               <button type="button" onClick={() => setConfirmLogout(false)}
                 className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                Mejor no
-              </button>
+                
+{tr("Mejor no")}
+</button>
             </div>
           </div>
         )}
         {!confirmLogoutAll ? (
           <button type="button" onClick={() => setConfirmLogoutAll(true)}
             className="spring mt-3 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold"
-            aria-label="Cerrar sesión en todos los dispositivos">
-            Cerrar sesión en todos los dispositivos
-          </button>
+            aria-label={tr("Cerrar sesión en todos los dispositivos")}>
+            
+{tr("Cerrar sesión en todos los dispositivos")}
+</button>
         ) : (
           <div className="anim-rise mt-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
             <p className="text-sm font-semibold">
-              Se cerrará tu sesión en este móvil y en todos los demás. Para volver a
-              entrar necesitarás tu contraseña.
-            </p>
+              
+{tr("Se cerrará tu sesión en este móvil y en todos los demás. Para volver a entrar necesitarás tu contraseña.")}
+</p>
             <label htmlFor="logout-all-password" className={`${labelCls} mt-3`}>
-              Escribe tu contraseña para confirmar
-            </label>
+              
+{tr("Escribe tu contraseña para confirmar")}
+</label>
             <input id="logout-all-password" className={inputCls} type="password"
               autoComplete="current-password" value={logoutAllPw}
               onChange={(e) => setLogoutAllPw(e.target.value)} />
@@ -2003,35 +2033,36 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             <div className="mt-3 flex gap-2">
               <button type="button" disabled={logoutAllBusy} onClick={() => void logoutAll()}
                 className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
-                aria-label="Sí, cerrar sesión en todos los dispositivos">
-                {logoutAllBusy ? "Cerrando…" : "Sí, cerrar en todos"}
+                aria-label={tr("Sí, cerrar sesión en todos los dispositivos")}>
+                {logoutAllBusy ? tr("Cerrando…") : tr("Sí, cerrar en todos")}
               </button>
               <button type="button" onClick={() => { setConfirmLogoutAll(false); setLogoutAllPw(""); setLogoutAllError(""); }}
                 className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                Mejor no
-              </button>
+                
+{tr("Mejor no")}
+</button>
             </div>
           </div>
         )}
       </section>
 
-      <section aria-label="Seguridad de tu cuenta" className={cardCls}>
-        <h2 className="text-lg font-extrabold tracking-tight">Seguridad</h2>
+      <section aria-label={tr("Seguridad de tu cuenta")} className={cardCls}>
+        <h2 className="text-lg font-extrabold tracking-tight">{tr("Seguridad")}</h2>
 
-        <h3 className="mt-4 font-extrabold">Cambiar contraseña</h3>
+        <h3 className="mt-4 font-extrabold">{tr("Cambiar contraseña")}</h3>
         <div className="mt-3 space-y-3">
           <div>
-            <label htmlFor="current-password" className={labelCls}>Contraseña actual</label>
+            <label htmlFor="current-password" className={labelCls}>{tr("Contraseña actual")}</label>
             <input id="current-password" className={inputCls} type="password" autoComplete="current-password"
               value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} />
           </div>
           <div>
-            <label htmlFor="new-password" className={labelCls}>Contraseña nueva</label>
+            <label htmlFor="new-password" className={labelCls}>{tr("Contraseña nueva")}</label>
             <input id="new-password" className={inputCls} type="password" autoComplete="new-password"
-              value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="Al menos 8 caracteres" />
+              value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder={tr("Al menos 8 caracteres")} />
           </div>
           <div>
-            <label htmlFor="new-password-2" className={labelCls}>Repite la contraseña nueva</label>
+            <label htmlFor="new-password-2" className={labelCls}>{tr("Repite la contraseña nueva")}</label>
             <input id="new-password-2" className={inputCls} type="password" autoComplete="new-password"
               value={newPw2} onChange={(e) => setNewPw2(e.target.value)} />
           </div>
@@ -2040,70 +2071,73 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         {pwError && <p role="alert" className={errCls}>{pwError}</p>}
         <button type="button" disabled={pwBusy} onClick={() => void changePassword()}
           className="spring mt-3 w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
-          aria-label="Cambiar contraseña">
-          {pwBusy ? "Cambiando…" : "Cambiar contraseña"}
+          aria-label={tr("Cambiar contraseña")}>
+          {pwBusy ? tr("Cambiando…") : tr("Cambiar contraseña")}
         </button>
         <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-          Al cambiarla se cierran las sesiones de tus otros dispositivos y te mandamos un aviso a tu correo.
-        </p>
+          
+{tr("Al cambiarla se cierran las sesiones de tus otros dispositivos y te mandamos un aviso a tu correo.")}
+</p>
 
         <div className="mt-6 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">Verificación en dos pasos</h3>
+          <h3 className="font-extrabold">{tr("Verificación en dos pasos")}</h3>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             {user.twoFactorEnabled
-              ? "Está activada: al entrar, además de la contraseña, te pedimos el código de tu app de códigos."
-              : "Un código de tu app de códigos (Google Authenticator, 1Password…) además de la contraseña. Si alguien te roba la contraseña o el correo, sin ese código no entra."}
+              ? tr("Está activada: al entrar, además de la contraseña, te pedimos el código de tu app de códigos.")
+              : tr("Un código de tu app de códigos (Google Authenticator, 1Password…) además de la contraseña. Si alguien te roba la contraseña o el correo, sin ese código no entra.")}
           </p>
           <div className="mt-3 space-y-3">
             <div>
-              <label htmlFor="two-factor-password" className={labelCls}>Tu contraseña</label>
+              <label htmlFor="two-factor-password" className={labelCls}>{tr("Tu contraseña")}</label>
               <input id="two-factor-password" className={inputCls} type="password" autoComplete="current-password"
                 value={twoFactorPw} onChange={(e) => setTwoFactorPw(e.target.value)} />
             </div>
             {!user.twoFactorEnabled && !totpSecret && (
               <button type="button" disabled={twoFactorBusy} onClick={() => void startTwoFactor()}
                 className="spring w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white disabled:opacity-50"
-                aria-label="Activar verificación en dos pasos">
-                {twoFactorBusy ? "Un momento…" : "Activar verificación en dos pasos"}
+                aria-label={tr("Activar verificación en dos pasos")}>
+                {twoFactorBusy ? tr("Un momento…") : tr("Activar verificación en dos pasos")}
               </button>
             )}
             {!user.twoFactorEnabled && totpSecret && (
               <div className="anim-rise space-y-3">
                 <div className="rounded-2xl bg-[var(--surface-2)] px-4 py-3">
-                  <p className="text-xs font-bold text-[var(--dim)]">Clave para tu app de códigos</p>
-                  <p className="mt-1 break-all font-mono text-base font-bold tracking-wider" aria-label={`Clave de activación ${totpSecret}`}>
+                  <p className="text-xs font-bold text-[var(--dim)]">{tr("Clave para tu app de códigos")}</p>
+                  <p className="mt-1 break-all font-mono text-base font-bold tracking-wider" aria-label={tr("Clave de activación {0}", [totpSecret])}>
                     {totpSecret.replace(/(.{4})/g, "$1 ").trim()}
                   </p>
                   <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-                    En tu app de códigos elige «añadir cuenta» e introduce esta clave a mano,
-                    o toca el botón de abajo si la app está en este mismo móvil.
-                  </p>
+                    
+{tr("En tu app de códigos elige «añadir cuenta» e introduce esta clave a mano, o toca el botón de abajo si la app está en este mismo móvil.")}
+</p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {totpUrl && (
                     <a href={totpUrl}
                       className="spring flex items-center justify-center rounded-2xl bg-[#101018] py-3 text-center font-bold text-white"
-                      aria-label="Añadir a mi app de códigos">
-                      Añadir a mi app
-                    </a>
+                      aria-label={tr("Añadir a mi app de códigos")}>
+                      
+{tr("Añadir a mi app")}
+</a>
                   )}
                   <button type="button"
-                    onClick={() => void copyText(totpSecret).then((ok) => onFlash(ok ? "Clave copiada" : "No se ha podido copiar"))}
+                    onClick={() => void copyText(totpSecret).then((ok) => onFlash(ok ? tr("Clave copiada") : tr("No se ha podido copiar")))}
                     className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold"
-                    aria-label="Copiar clave de activación">
-                    Copiar clave
-                  </button>
+                    aria-label={tr("Copiar clave de activación")}>
+                    
+{tr("Copiar clave")}
+</button>
                 </div>
                 <div>
-                  <label htmlFor="two-factor-code" className={labelCls}>Código de 6 números de tu app</label>
+                  <label htmlFor="two-factor-code" className={labelCls}>{tr("Código de 6 números de tu app")}</label>
                   <input id="two-factor-code" className={inputCls} inputMode="numeric" autoComplete="one-time-code"
                     maxLength={10} value={totpCodeInput} onChange={(e) => setTotpCodeInput(e.target.value)}
-                    placeholder="El código que te enseña la app" />
+                    placeholder={tr("El código que te enseña la app")} />
                 </div>
                 <button type="button" disabled={twoFactorBusy} onClick={() => void confirmTwoFactor()}
                   className="spring w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white disabled:opacity-50"
-                  aria-label="Confirmar y activar la verificación en dos pasos">
-                  {twoFactorBusy ? "Comprobando…" : "Confirmar y activar"}
+                  aria-label={tr("Confirmar y activar la verificación en dos pasos")}>
+                  {twoFactorBusy ? tr("Comprobando…") : tr("Confirmar y activar")}
                 </button>
               </div>
             )}
@@ -2111,43 +2145,42 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
               <>
                 <p className="text-sm leading-relaxed text-[var(--dim)]">
                   {typeof user.recoveryCodesLeft === "number"
-                    ? `Te quedan ${user.recoveryCodesLeft} de 8 códigos de reserva sin usar. ` +
-                      "Si pierdes el móvil de la app de códigos, entra con uno de ellos " +
-                      "(cada uno vale una sola vez)."
-                    : "Si pierdes el móvil de la app de códigos, puedes entrar con un " +
-                      "código de reserva. Crea los tuyos con el botón de abajo."}
+                    ? tr("Te quedan {0} de 8 códigos de reserva sin usar. Si pierdes el móvil de la app de códigos, entra con uno de ellos (cada uno vale una sola vez).", [user.recoveryCodesLeft])
+                    : tr("Si pierdes el móvil de la app de códigos, puedes entrar con un código de reserva. Crea los tuyos con el botón de abajo.")}
                 </p>
                 <div>
                   <label htmlFor="two-factor-code-off" className={labelCls}>
-                    Código de tu app (o de reserva para desactivar)
-                  </label>
+                    
+{tr("Código de tu app (o de reserva para desactivar)")}
+</label>
                   <input id="two-factor-code-off" className={inputCls} autoComplete="one-time-code"
                     maxLength={12} value={totpCodeInput} onChange={(e) => setTotpCodeInput(e.target.value)}
-                    placeholder="Código de 6 números o de reserva" />
+                    placeholder={tr("Código de 6 números o de reserva")} />
                 </div>
                 <button type="button" disabled={twoFactorBusy} onClick={() => void regenerateRecovery()}
                   className="spring w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
-                  aria-label="Crear códigos de reserva nuevos">
-                  {twoFactorBusy ? "Un momento…" : "Crear códigos de reserva nuevos"}
+                  aria-label={tr("Crear códigos de reserva nuevos")}>
+                  {twoFactorBusy ? tr("Un momento…") : tr("Crear códigos de reserva nuevos")}
                 </button>
                 <p className="text-xs leading-relaxed text-[var(--dim)]">
-                  Al crearlos, los códigos de reserva anteriores dejan de valer.
-                </p>
+                  
+{tr("Al crearlos, los códigos de reserva anteriores dejan de valer.")}
+</p>
                 <button type="button" disabled={twoFactorBusy} onClick={() => void disableTwoFactor()}
                   className="spring w-full rounded-2xl bg-[var(--surface-2)] py-3.5 font-bold disabled:opacity-50"
-                  aria-label="Desactivar verificación en dos pasos">
-                  {twoFactorBusy ? "Un momento…" : "Desactivar verificación en dos pasos"}
+                  aria-label={tr("Desactivar verificación en dos pasos")}>
+                  {twoFactorBusy ? tr("Un momento…") : tr("Desactivar verificación en dos pasos")}
                 </button>
               </>
             )}
             {recoveryCodes.length > 0 && (
               <div className="anim-rise rounded-[22px] bg-[#30d158]/14 p-4" role="status">
-                <p className="text-sm font-extrabold">Tus 8 códigos de reserva</p>
+                <p className="text-sm font-extrabold">{tr("Tus 8 códigos de reserva")}</p>
                 <p className="mt-1 text-sm leading-relaxed">
-                  Apúntalos en papel y guárdalos en un sitio seguro. No se vuelven a
-                  enseñar. Cada uno vale una sola vez si pierdes el móvil.
-                </p>
-                <ul className="mt-3 grid grid-cols-2 gap-2" aria-label="Códigos de reserva">
+                  
+{tr("Apúntalos en papel y guárdalos en un sitio seguro. No se vuelven a enseñar. Cada uno vale una sola vez si pierdes el móvil.")}
+</p>
+                <ul className="mt-3 grid grid-cols-2 gap-2" aria-label={tr("Códigos de reserva")}>
                   {recoveryCodes.map((c) => (
                     <li key={c} className="rounded-xl bg-[var(--surface)] px-3 py-2 text-center font-mono font-bold tracking-wider">
                       {c}
@@ -2157,16 +2190,18 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <button type="button"
                     onClick={() => void copyText(recoveryCodes.join("\n")).then((ok) =>
-                      onFlash(ok ? "Códigos de reserva copiados" : "No se han podido copiar"))}
+                      onFlash(ok ? tr("Códigos de reserva copiados") : tr("No se han podido copiar")))}
                     className="spring rounded-2xl bg-[#101018] py-3 font-bold text-white"
-                    aria-label="Copiar códigos de reserva">
-                    Copiar códigos
-                  </button>
+                    aria-label={tr("Copiar códigos de reserva")}>
+                    
+{tr("Copiar códigos")}
+</button>
                   <button type="button" onClick={() => setRecoveryCodes([])}
                     className="spring rounded-2xl bg-[var(--surface)] py-3 font-bold"
-                    aria-label="Ya los he guardado, ocultar códigos de reserva">
-                    Ya los he guardado
-                  </button>
+                    aria-label={tr("Ya los he guardado, ocultar códigos de reserva")}>
+                    
+{tr("Ya los he guardado")}
+</button>
                 </div>
               </div>
             )}
@@ -2176,30 +2211,32 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
         </div>
 
         <div className="mt-6 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold text-[#d61c4e]">Borrar mi cuenta</h3>
+          <h3 className="font-extrabold text-[#d61c4e]">{tr("Borrar mi cuenta")}</h3>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Se borra tu cuenta y sales de todos tus hogares. Si un hogar se queda sin nadie,
-            se borra entero con sus finanzas; si queda alguien, el hogar sigue con esa persona.
-            {isOwner && household
-              ? ` En «${household.name}» eres quien lo creó: ${heirCandidate(household.members, household.ownerId) ? `${heirCandidate(household.members, household.ownerId)!.name} pasará a ser la persona dueña.` : "no queda nadie más, así que podrá borrarse con sus finanzas."}`
+            
+{tr("Se borra tu cuenta y sales de todos tus hogares. Si un hogar se queda sin nadie, se borra entero con sus finanzas; si queda alguien, el hogar sigue con esa persona.")}
+{isOwner && household
+              ? tr(" En «{0}» eres quien lo creó: {1}", [household.name, heirCandidate(household.members, household.ownerId) ? tr("{0} pasará a ser la persona dueña.", [heirCandidate(household.members, household.ownerId)!.name]) : tr("no queda nadie más, así que podrá borrarse con sus finanzas.")])
               : ""}
-            {" "}Esto no se puede deshacer.
-          </p>
+            {" "}{tr("Esto no se puede deshacer.")}
+</p>
           {!confirmDelete ? (
             <button type="button" onClick={() => setConfirmDelete(true)}
               className="spring mt-3 w-full py-1 text-sm font-bold text-[#d61c4e]"
-              aria-label="Borrar mi cuenta">
-              Borrar mi cuenta
-            </button>
+              aria-label={tr("Borrar mi cuenta")}>
+              
+{tr("Borrar mi cuenta")}
+</button>
           ) : (
             <div className="anim-rise mt-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
-              <label htmlFor="delete-password" className={labelCls}>Escribe tu contraseña para confirmar</label>
+              <label htmlFor="delete-password" className={labelCls}>{tr("Escribe tu contraseña para confirmar")}</label>
               <input id="delete-password" className={inputCls} type="password" autoComplete="current-password"
                 value={deletePw} onChange={(e) => setDeletePw(e.target.value)} />
               {user.twoFactorEnabled && (
                 <>
                   <label htmlFor="delete-totp" className={labelCls}>
-                    Código de tu app de códigos</label>
+                    
+{tr("Código de tu app de códigos")}</label>
                   <input id="delete-totp" className={inputCls}
                     inputMode="numeric" autoComplete="one-time-code"
                     value={sensitiveTotp}
@@ -2211,41 +2248,42 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
               <div className="mt-3 flex gap-2">
                 <button type="button" disabled={deleteBusy} onClick={() => void deleteAccount()}
                   className="spring flex-1 rounded-xl bg-[#d61c4e] py-2.5 font-bold text-white disabled:opacity-50"
-                  aria-label="Sí, borrar mi cuenta para siempre">
-                  {deleteBusy ? "Borrando…" : "Sí, borrar para siempre"}
+                  aria-label={tr("Sí, borrar mi cuenta para siempre")}>
+                  {deleteBusy ? tr("Borrando…") : tr("Sí, borrar para siempre")}
                 </button>
                 <button type="button" onClick={() => { setConfirmDelete(false); setDeletePw(""); setDeleteError(""); }}
                   className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                  Mejor no
-                </button>
+                  
+{tr("Mejor no")}
+</button>
               </div>
             </div>
           )}
         </div>
       </section>
 
-      <section aria-label="Tus hogares" className={cardCls}>
-        <h2 className="text-lg font-extrabold tracking-tight">Tus hogares</h2>
+      <section aria-label={tr("Tus hogares")} className={cardCls}>
+        <h2 className="text-lg font-extrabold tracking-tight">{tr("Tus hogares")}</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Quien esté en un hogar ve las mismas finanzas que tú en ese hogar.
-          Puedes estar en varios y cambiar de uno a otro cuando quieras: cada hogar
-          guarda lo suyo por separado.
-        </p>
+          
+{tr("Quien esté en un hogar ve las mismas finanzas que tú en ese hogar. Puedes estar en varios y cambiar de uno a otro cuando quieras: cada hogar guarda lo suyo por separado.")}
+</p>
 
-        {householdLoading && <p role="status" className="mt-4 text-sm font-semibold text-[var(--dim)]">Cargando tus hogares…</p>}
+        {householdLoading && <p role="status" className="mt-4 text-sm font-semibold text-[var(--dim)]">{tr("Cargando tus hogares…")}</p>}
         {householdError && (
           <div className={errCls} role="alert">
             <p>{householdError}</p>
             <button type="button" onClick={() => void loadHousehold()}
               className="spring mt-2 rounded-full bg-[var(--surface)] px-4 py-2 font-bold text-[var(--text)]"
-              aria-label="Reintentar cargar los hogares">
-              Reintentar
-            </button>
+              aria-label={tr("Reintentar cargar los hogares")}>
+              
+{tr("Reintentar")}
+</button>
           </div>
         )}
 
         {households.length > 1 && (
-          <ul className="mt-4 space-y-2" aria-label="Cambiar de hogar">
+          <ul className="mt-4 space-y-2" aria-label={tr("Cambiar de hogar")}>
             {households.map((h) => {
               const active = String(h.id) === String(household?.id);
               return (
@@ -2253,11 +2291,11 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                   <button type="button" disabled={houseBusy || active}
                     onClick={() => h.id !== null && void switchHousehold(h.id)}
                     className={`spring flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left font-bold ${active ? "bg-[var(--accent)] text-white" : "bg-[var(--surface-2)]"}`}
-                    aria-label={active ? `Hogar actual: ${h.name}` : `Cambiar al hogar ${h.name}`}
+                    aria-label={active ? tr("Hogar actual: {0}", [h.name]) : tr("Cambiar al hogar {0}", [h.name])}
                     aria-current={active ? "true" : undefined}>
                     <span className="min-w-0 flex-1 truncate">{h.name}</span>
                     <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${active ? "bg-white/25 text-white" : "bg-[var(--surface)] text-[var(--dim)]"}`}>
-                      {active ? "Estás aquí" : `${h.members.length} ${h.members.length === 1 ? "persona" : "personas"}`}
+                      {active ? tr("Estás aquí") : `${h.members.length} ${h.members.length === 1 ? tr("persona") : tr("personas")}`}
                     </span>
                   </button>
                 </li>
@@ -2270,22 +2308,23 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           <>
             <p className="mt-4 text-sm font-bold">{household.name}</p>
             <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-              Niveles: «puede apuntar» apunta y deshace lo suyo;
-              «solo mirar» lo ve todo pero no apunta ni borra.
-              {isOwner ? " Como dueño, puedes cambiar el nivel de cada persona." : ""}
-              {" "}{REMEMBERED_LEVEL_EXPLANATION}</p>
+              
+{tr("Niveles: «puede apuntar» apunta y deshace lo suyo; «solo mirar» lo ve todo pero no apunta ni borra.")}
+{isOwner ? tr(" Como dueño, puedes cambiar el nivel de cada persona.") : ""}
+              {" "}{tr(REMEMBERED_LEVEL_EXPLANATION)}</p>
             <ul className="mt-2 space-y-2">
               {household.members.length === 0 && (
                 <li className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
-                  De momento solo estás tú.
-                </li>
+                  
+{tr("De momento solo estás tú.")}
+</li>
               )}
               {household.members.map((member) => (
                 <li key={String(member.id)} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
                   <Avatar name={member.name} photoUrl={member.photoUrl} size={38} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-bold">
-                      {member.name}{member.isMe ? " (tú)" : ""}
+                      {member.name}{member.isMe ? tr(" (tú)") : ""}
                     </span>
                     {member.email && <span className="block truncate text-xs text-[var(--dim)]">{member.email}</span>}
                   </span>
@@ -2305,7 +2344,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                     return (
                       <span className="flex shrink-0 flex-col items-end gap-1">
                         <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--dim)]">
-                          {isHouseOwner ? "Dueño · " : ""}{accessLevelLabel(level)}
+                          {isHouseOwner ? tr("Dueño · ") : ""}{accessLevelLabel(level)}
                         </span>
                         {isOwner && !member.isMe && !isHouseOwner && (
                           <span className="flex gap-1">
@@ -2314,7 +2353,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                                 disabled={accessBusyId === String(member.id) || level === lv}
                                 onClick={() => void changeMemberAccess(member, lv)}
                                 aria-pressed={level === lv}
-                                aria-label={`Poner a ${member.name} en «${accessLevelLabel(lv).toLowerCase()}»`}
+                                aria-label={tr("Poner a {0} en «{1}»", [member.name, accessLevelLabel(lv).toLowerCase()])}
                                 className="spring rounded-full px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
                                 style={level === lv
                                   ? { background: "#6366f1", color: "#fff" }
@@ -2329,8 +2368,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                   {isOwner && !member.isMe && (
                     <button type="button" onClick={() => setConfirmRemove(member)}
                       className="spring shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[#d61c4e]"
-                      aria-label={`Echar a ${member.name} del hogar`}>
-                      Echar
+                      aria-label={tr("Echar a {0} del hogar", [member.name])}>
+                      {tr("Echar")}
                     </button>
                   )}
                 </li>
@@ -2339,73 +2378,76 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             {confirmRemove && (
               <div className="anim-rise mt-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
                 <p className="text-sm font-semibold">
-                  ¿Echar a {confirmRemove.name} de «{household.name}»? Dejará de ver estas
-                  finanzas y el código de invitación cambiará
-                  solos, así que no podrá volver con lo que conoce. Eso sí: los archivos que ya
-                  se hubiera descargado no se pueden des-ver.
-                </p>
+                  
+{tr("¿Echar a")} {confirmRemove.name}  {tr("de «")}{household.name}{tr("»? Dejará de ver estas finanzas y el código de invitación cambiará solos, así que no podrá volver con lo que conoce. Eso sí: los archivos que ya se hubiera descargado no se pueden des-ver.")}
+</p>
                 <div className="mt-3 flex gap-2">
                   <button type="button" disabled={removeBusy} onClick={() => void removeMember()}
                     className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
-                    aria-label={`Sí, echar a ${confirmRemove.name}`}>
-                    {removeBusy ? "Echando…" : "Sí, echar"}
+                    aria-label={tr("Sí, echar a {0}", [confirmRemove.name])}>
+                    {removeBusy ? tr("Echando…") : tr("Sí, echar")}
                   </button>
                   <button type="button" onClick={() => setConfirmRemove(null)}
                     className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                    Mejor no
-                  </button>
+                    
+{tr("Mejor no")}
+</button>
                 </div>
               </div>
             )}
             {isOwner && (
               <div className="mt-4 flex gap-2">
                 <div className="min-w-0 flex-1">
-                  <label htmlFor="rename-household" className="sr-only">Nombre del hogar</label>
+                  <label htmlFor="rename-household" className="sr-only">{tr("Nombre del hogar")}</label>
                   <input id="rename-household" className={inputCls} value={renameName} maxLength={60}
-                    onChange={(e) => setRenameName(e.target.value)} placeholder="Nombre del hogar" />
+                    onChange={(e) => setRenameName(e.target.value)} placeholder={tr("Nombre del hogar")} />
                 </div>
                 <button type="button" disabled={houseBusy} onClick={() => void renameHousehold()}
                   className="spring shrink-0 rounded-2xl bg-[var(--surface-2)] px-5 font-bold disabled:opacity-50"
-                  aria-label="Guardar el nombre del hogar">
-                  Renombrar
-                </button>
+                  aria-label={tr("Guardar el nombre del hogar")}>
+                  
+{tr("Renombrar")}
+</button>
               </div>
             )}
           </>
         )}
 
         <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">Crear otro hogar</h3>
+          <h3 className="font-extrabold">{tr("Crear otro hogar")}</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
-            Por ejemplo, uno para ti y otro compartido. No se mezcla nada entre hogares.
-          </p>
+            
+{tr("Por ejemplo, uno para ti y otro compartido. No se mezcla nada entre hogares.")}
+</p>
           <div className="mt-3 flex gap-2">
             <div className="min-w-0 flex-1">
-              <label htmlFor="new-household" className="sr-only">Nombre del hogar nuevo</label>
+              <label htmlFor="new-household" className="sr-only">{tr("Nombre del hogar nuevo")}</label>
               <input id="new-household" className={inputCls} value={newHouseholdName} maxLength={60}
-                onChange={(e) => setNewHouseholdName(e.target.value)} placeholder="Nombre del hogar nuevo" />
+                onChange={(e) => setNewHouseholdName(e.target.value)} placeholder={tr("Nombre del hogar nuevo")} />
             </div>
             <button type="button" disabled={houseBusy} onClick={() => void createHousehold()}
               className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
-              aria-label="Crear hogar nuevo">
-              Crear
-            </button>
+              aria-label={tr("Crear hogar nuevo")}>
+              
+{tr("Crear")}
+</button>
           </div>
         </div>
 
         <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">Invitar a alguien a este hogar</h3>
+          <h3 className="font-extrabold">{tr("Invitar a alguien a este hogar")}</h3>
           {!isOwner ? (
             <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-              Solo la persona que creó el hogar puede invitar a más gente.
-              Pídele el código si quieres que entre alguien más.
-            </p>
+              
+{tr("Solo la persona que creó el hogar puede invitar a más gente. Pídele el código si quieres que entre alguien más.")}
+</p>
           ) : !inviteCode ? (
             <div className="mt-3 space-y-3">
               <span className={labelCls}>
-                ¿Con qué nivel entrará en este hogar?</span>
+                
+{tr("¿Con qué nivel entrará en este hogar?")}</span>
               <div className="grid grid-cols-2 gap-2" role="group"
-                aria-label="Nivel de la invitación">
+                aria-label={tr("Nivel de la invitación")}>
                 {(["editor", "viewer"] as const).map((level) => (
                   <button key={level} type="button"
                     aria-pressed={inviteLevel === level}
@@ -2421,69 +2463,72 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                 {inviteExplanation(inviteLevel)}</p>
               <button type="button" disabled={inviteBusy} onClick={() => void createInvite(false)}
                 className="spring w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
-                aria-label="Crear código de invitación">
-                {inviteBusy ? "Creando código…"
-                  : `Crear código «${inviteLevelLabel(inviteLevel).toLowerCase()}» (un solo uso)`}
+                aria-label={tr("Crear código de invitación")}>
+                {inviteBusy ? tr("Creando código…")
+                  : tr("Crear código «{0}» (un solo uso)", [inviteLevelLabel(inviteLevel).toLowerCase()])}
               </button>
             </div>
           ) : (
             <div className="anim-rise mt-3">
               <p className="rounded-2xl bg-[var(--surface-2)] px-4 py-4 text-center text-2xl font-black tracking-[0.2em]"
-                aria-label={`Código de invitación ${inviteCode}`}>
+                aria-label={tr("Código de invitación {0}", [inviteCode])}>
                 {inviteCode}
               </p>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <button type="button"
-                  onClick={() => void copyText(inviteCode).then((ok) => onFlash(ok ? "Código copiado" : "No se ha podido copiar"))}
+                  onClick={() => void copyText(inviteCode).then((ok) => onFlash(ok ? tr("Código copiado") : tr("No se ha podido copiar")))}
                   className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold"
-                  aria-label="Copiar código de invitación">
-                  Copiar código
-                </button>
+                  aria-label={tr("Copiar código de invitación")}>
+                  
+{tr("Copiar código")}
+</button>
                 <button type="button" onClick={() => void shareInvite()}
                   className="spring rounded-2xl bg-[var(--accent)] py-3 font-bold text-white"
-                  aria-label="Compartir invitación">
-                  Compartir
-                </button>
+                  aria-label={tr("Compartir invitación")}>
+                  
+{tr("Compartir")}
+</button>
               </div>
               <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-                Enlace para compartir: <span className="break-all font-semibold">{inviteLink}</span>
+                
+{tr("Enlace para compartir:")} <span className="break-all font-semibold">{inviteLink}</span>
               </p>
               <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
                 {inviteOneUse
-                  ? `Código de un solo uso en «${inviteLevelLabel(inviteLevel).toLowerCase()}»: en cuanto alguien lo use, deja de valer. `
+                  ? tr("Código de un solo uso en «{0}»: en cuanto alguien lo use, deja de valer. ", [inviteLevelLabel(inviteLevel).toLowerCase()])
                   : ""}
                 {inviteExpiresAt
-                  ? `Caduca el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.`
-                  : "Si caduca o ya se usó, crea uno nuevo."}
+                  ? tr("Caduca el {0}.", [new Date(inviteExpiresAt).toLocaleDateString(localeTag(), { day: "numeric", month: "long" })])
+                  : tr("Si caduca o ya se usó, crea uno nuevo.")}
               </p>
               <button type="button" disabled={inviteBusy} onClick={() => void createInvite(true)}
                 className="spring mt-2 w-full py-1 text-sm font-bold text-[var(--accent)] disabled:opacity-50"
-                aria-label="Crear un código de invitación nuevo">
-                Crear un código nuevo (el de ahora dejará de valer)
-              </button>
+                aria-label={tr("Crear un código de invitación nuevo")}>
+                
+{tr("Crear un código nuevo (el de ahora dejará de valer)")}
+</button>
             </div>
           )}
         </div>
 
         <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">Unirse a otro hogar</h3>
+          <h3 className="font-extrabold">{tr("Unirse a otro hogar")}</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
-            Si te han pasado un código, escríbelo aquí. Pasarás a ver las finanzas de
-            ese hogar, con el nivel que te hayan dado, y tu hogar de
-            antes seguirá en la lista de arriba. El código es de un
-            solo uso.
-          </p>
+            
+{tr("Si te han pasado un código, escríbelo aquí. Pasarás a ver las finanzas de ese hogar, con el nivel que te hayan dado, y tu hogar de antes seguirá en la lista de arriba. El código es de un solo uso.")}
+</p>
           <div className="mt-3 flex gap-2">
             <label htmlFor="join-code" className="sr-only">
-              Código de invitación (obligatorio)</label>
+              
+{tr("Código de invitación (obligatorio)")}</label>
             <input id="join-code" className={`${inputCls} uppercase`} value={joinCode}
               required aria-required="true"
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              placeholder="CÓDIGO" autoComplete="off" maxLength={32} />
+              placeholder={tr("CÓDIGO")} autoComplete="off" maxLength={32} />
             <button type="button" disabled={joinBusy} onClick={() => void joinHousehold()}
               className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
-              aria-label="Unirse al hogar con el código">
-              {joinBusy ? "…" : "Unirme"}
+              aria-label={tr("Unirse al hogar con el código")}>
+              {joinBusy ? "…" : tr("Unirme")}
             </button>
           </div>
         </div>
@@ -2496,9 +2541,10 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             {!confirmLeave ? (
               <button type="button" onClick={() => setConfirmLeave(true)}
                 className="spring w-full py-1 text-sm font-bold text-[#d61c4e]"
-                aria-label="Salir de este hogar">
-                Salir de este hogar
-              </button>
+                aria-label={tr("Salir de este hogar")}>
+                
+{tr("Salir de este hogar")}
+</button>
             ) : (
               <div className="anim-rise rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
                 <p className="text-sm font-semibold">
@@ -2507,20 +2553,20 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                         householdName: household.name,
                         heir: heirCandidate(
                           household.members, household.ownerId) })
-                    : "Si sales, dejarás de ver las finanzas de este hogar. Las finanzas se quedan con el hogar."}
-                  {" "}Si tienes otro hogar, volverás a él; si no, te
-                  creamos uno nuevo solo para ti. {REMEMBERED_LEVEL_EXPLANATION}
+                    : tr("Si sales, dejarás de ver las finanzas de este hogar. Las finanzas se quedan con el hogar.")}
+                  {" "}{tr("Si tienes otro hogar, volverás a él; si no, te creamos uno nuevo solo para ti.")} {tr(REMEMBERED_LEVEL_EXPLANATION)}
                 </p>
                 <div className="mt-3 flex gap-2">
                   <button type="button" disabled={leaveBusy} onClick={() => void leaveHousehold()}
                     className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
-                    aria-label="Sí, salir del hogar">
-                    {leaveBusy ? "Saliendo…" : "Sí, salir"}
+                    aria-label={tr("Sí, salir del hogar")}>
+                    {leaveBusy ? tr("Saliendo…") : tr("Sí, salir")}
                   </button>
                   <button type="button" onClick={() => setConfirmLeave(false)}
                     className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                    Mejor no
-                  </button>
+                    
+{tr("Mejor no")}
+</button>
                 </div>
               </div>
             )}

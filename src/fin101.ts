@@ -2,6 +2,7 @@
 // devoluciones, niveles de miembro, deshacer, año nuevo, gráficas con
 // negativos e Ingresos X, copia completa, registro y caducidad.
 import { isValidDateKey, parseAmount } from "./lib";
+import { tr, trServer } from "./i18n";
 import type {
   AccessLevel, Category, Dashboard, Entry, FinKind, MonthData,
 } from "./types";
@@ -12,11 +13,10 @@ export function validateEntryAmount(
   kind: FinKind | string, cents: number,
 ): string | null {
   if (!Number.isFinite(cents) || cents === 0) {
-    return "Pon un importe, por ejemplo 12,50.";
+    return tr("Pon un importe, por ejemplo 12,50.");
   }
   if (cents < 0 && kind !== "expense") {
-    return "Solo un gasto puede ir en negativo (una devolución). "
-      + "En ingresos y ahorro pon el importe en positivo.";
+    return tr("Solo un gasto puede ir en negativo (una devolución). En ingresos y ahorro pon el importe en positivo.");
   }
   return null;
 }
@@ -28,7 +28,7 @@ export function validateBudgetText(
   if (!text.trim()) return { cents: null, error: null };
   const cents = parseAmount(text);
   if (!Number.isFinite(cents) || cents < 0) {
-    return { cents: null, error: "El presupuesto no parece un importe válido (por ejemplo 200 o 1.500). No se ha creado nada todavía." };
+    return { cents: null, error: tr("El presupuesto no parece un importe válido (por ejemplo 200 o 1.500). No se ha creado nada todavía.") };
   }
   return { cents, error: null };
 }
@@ -37,7 +37,7 @@ export { isValidDateKey };
 export function validateEntryDate(date: string): string | null {
   return isValidDateKey(date)
     ? null
-    : "Esa fecha no existe. Revisa el día, el mes y el año.";
+    : tr("Esa fecha no existe. Revisa el día, el mes y el año.");
 }
 
 /** Cómo se pinta un apunte: devolución verde con +, gasto rosa con −. */
@@ -90,7 +90,7 @@ export function normalizeAccessLevel(input: {
 }
 
 export const accessLevelLabel = (level: AccessLevel): string =>
-  level === "read" ? "Solo mirar" : "Puede apuntar";
+  level === "read" ? tr("Solo mirar") : tr("Puede apuntar");
 
 /** Mi nivel según el panel; sin dato del servidor, puede apuntar. */
 export function myAccessLevel(data: Dashboard | null | undefined): AccessLevel {
@@ -134,9 +134,7 @@ export const DISCONNECT_SHEET_WARNING =
   + "lo de la hoja se queda en tu hoja y lo local se queda en el servidor. "
   + "¿Desconectamos?";
 export const DELETE_CATEGORY_WARNING = (name: string, annualText: string): string =>
-  `¿Borrar «${name}» de la app? El dinero histórico de esta categoría `
-  + `(${annualText} este año) seguirá contando en tus totales, aunque la `
-  + "categoría ya no salga para apuntar. Tu hoja no se toca.";
+  tr("¿Borrar «{0}» de la app? El dinero histórico de esta categoría ({1} este año) seguirá contando en tus totales, aunque la categoría ya no salga para apuntar. Tu hoja no se toca.", [name, annualText]);
 
 /** Mensaje claro de fila «Otro» al crear categoría en modo hoja. */
 export function sheetRowMessage(input: {
@@ -144,9 +142,9 @@ export function sheetRowMessage(input: {
   sheetRow: number | null | undefined; warning?: string | null;
 }): string {
   const base = input.sheetRow
-    ? `Categoría creada y puesta en tu hoja («Otro» de ${input.group} / ${input.kindLabel}): sus apuntes irán a tu hoja.`
-    : `Categoría creada solo en la app: en tu hoja no quedaba un sitio «Otro» libre de ${input.group} / ${input.kindLabel}, así que sus apuntes no irán a la hoja hasta que la pongas en tu hoja desde Categorías.`;
-  return input.warning ? `${base} ${input.warning}` : base;
+    ? tr("Categoría creada y puesta en tu hoja («Otro» de {0} / {1}): sus apuntes irán a tu hoja.", [input.group, input.kindLabel])
+    : tr("Categoría creada solo en la app: en tu hoja no quedaba un sitio «Otro» libre de {0} / {1}, así que sus apuntes no irán a la hoja hasta que la pongas en tu hoja desde Categorías.", [input.group, input.kindLabel]);
+  return input.warning ? `${base} ${trServer(input.warning)}` : base;
 }
 
 /** Archivada (servidor 1.0.1) o borrada (tolerancia vieja): cuenta
@@ -308,7 +306,7 @@ export function buildClientExport(input: {
     scope: "all-available-years-and-entries",
     years,
     note: input.note
-      ?? "Copia hecha en el cliente con todos los años y apuntes que el servidor dejó leer. Si el servidor ofrece copia completa (exportFinanzas con allYears), va incluida en serverBackup.",
+      ?? tr("Copia hecha en el cliente con todos los años y apuntes que el servidor dejó leer. Si el servidor ofrece copia completa (exportFinanzas con allYears), va incluida en serverBackup."),
     dashboards: input.dashboards,
     entries: [...byId.values()].sort((a, b) => a.id - b.id),
     ...(input.serverBackup !== undefined
@@ -334,18 +332,15 @@ export function registrationErrorMessage(
 ): string {
   const msg = serverMessage || "";
   if (code === "email_taken" || /ya tienes una cuenta/i.test(msg)) {
-    return "Ya tienes una cuenta con ese correo. Inicia sesión con "
-      + "ese correo y tu contraseña, o pulsa «He olvidado mi "
-      + "contraseña» si no la recuerdas. No necesitas ningún "
-      + "código de invitación.";
+    return tr("Ya tienes una cuenta con ese correo. Inicia sesión con ese correo y tu contraseña, o pulsa «He olvidado mi contraseña» si no la recuerdas. No necesitas ningún código de invitación.");
   }
   if (code === "invalid_invite" || code === "invite_invalid") {
-    return "Ese código no vale o ha caducado. Pide uno nuevo a quien te invitó.";
+    return tr("Ese código no vale o ha caducado. Pide uno nuevo a quien te invitó.");
   }
   if (code === "email_not_verified" || code === "needs_email_verification") {
-    return "Falta confirmar tu correo: te hemos mandado un código de 6 números. Escríbelo para terminar.";
+    return tr("Falta confirmar tu correo: te hemos mandado un código de 6 números. Escríbelo para terminar.");
   }
-  return msg || "No se ha podido crear la cuenta. Vuelve a intentarlo.";
+  return msg ? trServer(msg) : tr("No se ha podido crear la cuenta. Vuelve a intentarlo.");
 }
 
 // ---------- Caducidad absoluta de sesión ----------

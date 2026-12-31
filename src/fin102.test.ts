@@ -181,7 +181,7 @@ describe("bienvenida, presupuestos e historial", () => {
     // El aviso de la hoja solo en Inicio, no en todas las secciones.
     expect(app).toContain('activeTab === "inicio" && data.warnings');
     // Ocio 20% exacto visible, no solo el permitido con Ingresos X.
-    expect(app).toContain("Ocio {data.settings.leisurePct}%: {fmt(s.leisureBudgetCents)}");
+    expect(app).toContain('{tr("Ocio")} {data.settings.leisurePct}%: {fmt(s.leisureBudgetCents)}');
     expect(app).toContain("Tu hoja ya cuenta en los totales de arriba");
   });
   test("1.0.5 hoja distinta: enseña qué entendió y pregunta antes", () => {
@@ -338,7 +338,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.10");
+    expect(pkg.version).toBe("1.0.11");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as

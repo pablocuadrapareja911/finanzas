@@ -4,6 +4,7 @@
 // invitaciones de un solo uso, hoja, herencia del hogar y Google.
 import { fmtFor, parseAmount } from "./lib";
 import { validateEntryAmount } from "./fin101";
+import { tr, trServer, untranslate } from "./i18n";
 import type {
   Category, Currency, Dashboard, Entry, FinKind, Goal,
   HouseholdMember,
@@ -18,8 +19,7 @@ const norm = (s: string): string => s.trim().toLowerCase()
 
 // ---------- Importes: validar en cliente, en español ----------
 export function amountLimitError(currency: Currency = "EUR"): string {
-  return `Ese importe es demasiado grande: el máximo por apunte es `
-    + `${fmtFor(currency)(MAX_AMOUNT_CENTS)}. Revisa si sobra un cero.`;
+  return tr("Ese importe es demasiado grande: el máximo por apunte es {0}. Revisa si sobra un cero.", [fmtFor(currency)(MAX_AMOUNT_CENTS)]);
 }
 
 /** Texto tecleado -> céntimos o error en español (nunca inglés ni
@@ -29,7 +29,7 @@ export function validateAmountText(
 ): { cents: number; error: string | null } {
   const cents = parseAmount(text);
   if (!Number.isFinite(cents)) {
-    return { cents: NaN, error: "Ese importe no se entiende. Escríbelo como 12,50 o 1.500." };
+    return { cents: NaN, error: tr("Ese importe no se entiende. Escríbelo como 12,50 o 1.500.") };
   }
   const base = validateEntryAmount(kind, cents);
   if (base) return { cents, error: base };
@@ -44,7 +44,7 @@ export function validatePositiveAmountText(
 ): { cents: number; error: string | null } {
   const cents = parseAmount(text);
   if (!Number.isFinite(cents) || cents <= 0) {
-    return { cents: NaN, error: `Pon ${what} en positivo, por ejemplo 50 o 1.000.` };
+    return { cents: NaN, error: tr("Pon {0} en positivo, por ejemplo 50 o 1.000.", [what]) };
   }
   if (cents > MAX_AMOUNT_CENTS) return { cents, error: amountLimitError(currency) };
   return { cents, error: null };
@@ -58,8 +58,8 @@ export function amountPreviewText(
   if (!Number.isFinite(cents) || cents === 0) return null;
   const fmt = fmtFor(currency);
   return cents < 0
-    ? `Vas a apuntar una devolución de ${fmt(Math.abs(cents))}`
-    : `Vas a apuntar ${fmt(cents)}`;
+    ? tr("Vas a apuntar una devolución de {0}", [fmt(Math.abs(cents))])
+    : tr("Vas a apuntar {0}", [fmt(cents)]);
 }
 
 export const needsLargeAmountConfirmation = (cents: number): boolean =>
@@ -68,8 +68,7 @@ export const needsLargeAmountConfirmation = (cents: number): boolean =>
 export function largeAmountWarning(
   cents: number, currency: Currency = "EUR",
 ): string {
-  return `Es un importe muy grande: ${fmtFor(currency)(Math.abs(cents))}. `
-    + "¿Seguro que no sobra un cero?";
+  return tr("Es un importe muy grande: {0}. ¿Seguro que no sobra un cero?", [fmtFor(currency)(Math.abs(cents))]);
 }
 
 /** Errores que vengan de fuera, en español y sin jerga: nada de
@@ -78,16 +77,16 @@ export function friendlyErrorMessage(
   message: string | null | undefined, fallback: string,
   currency: Currency = "EUR",
 ): string {
-  const msg = (message ?? "").trim();
+  const msg = untranslate((message ?? "").trim());
   if (!msg) return fallback;
   if (/too large|exceed|maximum|max amount|amount.*limit|10000000|10,?000,?000 cents/i.test(msg)) {
     return amountLimitError(currency);
   }
   if (/invalid (amount|number)|amount (is )?required|must be (a )?number/i.test(msg)) {
-    return "Ese importe no se entiende. Escríbelo como 12,50 o 1.500.";
+    return tr("Ese importe no se entiende. Escríbelo como 12,50 o 1.500.");
   }
   if (/invite|invitation/i.test(msg) && /invalid|expired|not found|used/i.test(msg)) {
-    return INVALID_INVITE_MESSAGE;
+    return tr(INVALID_INVITE_MESSAGE);
   }
   if (/\bcents?\b|céntimos/i.test(msg)) {
     // Un límite en céntimos se reescribe en euros; el resto, genérico.
@@ -95,7 +94,7 @@ export function friendlyErrorMessage(
     if (m) {
       const cents = Number(m[1]!.replace(/[.,]/g, ""));
       if (Number.isFinite(cents) && cents > 0) {
-        return `Ese importe es demasiado grande: el máximo es ${fmtFor(currency)(cents)}.`;
+        return tr("Ese importe es demasiado grande: el máximo es {0}.", [fmtFor(currency)(cents)]);
       }
     }
     return fallback;
@@ -103,14 +102,14 @@ export function friendlyErrorMessage(
   if (/unknown action|not found|internal|interno|error 5\d\d|failed|unauthorized|forbidden/i.test(msg)) {
     return fallback;
   }
-  return msg
+  return trServer(msg
     .replace(/el servidor está despertando/gi, "la app está tardando en abrir")
     .replace(/el servidor gratuito puede tardar un poco en despertar/gi,
       "puede tardar un poco en abrir la primera vez")
     .replace(/en el servidor/gi, "en la app")
     .replace(/del servidor/gi, "de la app")
     .replace(/al servidor/gi, "a la app")
-    .replace(/\bservidor\b/gi, "app");
+    .replace(/\bservidor\b/gi, "app"));
 }
 
 // ---------- Hogar e invitación ----------
@@ -122,11 +121,11 @@ export const REGISTER_INVITE_EXPLANATION =
   + "«solo mirar»). El código es de un solo uso: si ya se usó o "
   + "caducó, pide uno nuevo.";
 export const inviteLevelLabel = (level: "editor" | "viewer"): string =>
-  level === "viewer" ? "Solo mirar" : "Puede apuntar";
+  level === "viewer" ? tr("Solo mirar") : tr("Puede apuntar");
 export function inviteExplanation(level: "editor" | "viewer"): string {
   return level === "viewer"
-    ? "Entrará en este hogar en «solo mirar»: verá las finanzas pero no podrá apuntar, borrar ni descargar copias. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro."
-    : "Entrará en este hogar en «puede apuntar»: verá las finanzas y podrá apuntar y deshacer lo suyo. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro.";
+    ? tr("Entrará en este hogar en «solo mirar»: verá las finanzas pero no podrá apuntar, borrar ni descargar copias. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro.")
+    : tr("Entrará en este hogar en «puede apuntar»: verá las finanzas y podrá apuntar y deshacer lo suyo. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro.");
 }
 export function householdDisplayName(
   data: Dashboard | null | undefined,
@@ -150,8 +149,8 @@ export function leaveOwnerWarning(input: {
   householdName: string; heir: HouseholdMember | null;
 }): string {
   return input.heir
-    ? `Eres quien creó «${input.householdName}». Si sales, ${input.heir.name} pasará a ser la persona dueña del hogar (podrá invitar, cambiar niveles y echar gente) y tú dejarás de ver estas finanzas. Las finanzas se quedan en el hogar.`
-    : `Eres quien creó «${input.householdName}» y no queda nadie más: si sales, el hogar se quedará sin nadie y podrá borrarse con sus finanzas.`;
+    ? tr("Eres quien creó «{0}». Si sales, {1} pasará a ser la persona dueña del hogar (podrá invitar, cambiar niveles y echar gente) y tú dejarás de ver estas finanzas. Las finanzas se quedan en el hogar.", [input.householdName, input.heir.name])
+    : tr("Eres quien creó «{0}» y no queda nadie más: si sales, el hogar se quedará sin nadie y podrá borrarse con sus finanzas.", [input.householdName]);
 }
 export const REMEMBERED_LEVEL_EXPLANATION =
   "Tu nivel se recuerda en este hogar: si sales y vuelves a entrar con "
@@ -169,34 +168,34 @@ export function exportFailureMessage(
   error: { status?: number; code?: string; message?: string } | null,
   canWrite: boolean,
 ): string {
-  if (!canWrite) return VIEWER_NO_EXPORT_MESSAGE;
-  if (error && (error.status === 403 || /solo mirar|viewer|forbidden|sin permiso/i.test(error.message ?? ""))) {
-    return VIEWER_NO_EXPORT_MESSAGE;
+  if (!canWrite) return tr(VIEWER_NO_EXPORT_MESSAGE);
+  if (error && (error.status === 403 || /solo mirar|viewer|view only|kun se|bare se|forbidden|sin permiso/i.test(error.message ?? ""))) {
+    return tr(VIEWER_NO_EXPORT_MESSAGE);
   }
   return friendlyErrorMessage(error?.message,
-    "No se ha podido descargar la copia. Vuelve a intentarlo en un momento.");
+    tr("No se ha podido descargar la copia. Vuelve a intentarlo en un momento."));
 }
 /** Nunca decir «completa» si salió incompleta. */
 export function backupDownloadMessage(complete: boolean): string {
   return complete
-    ? "Copia completa descargada ✓ (todos los años y apuntes)"
-    : "Copia descargada, pero puede estar incompleta: no incluye seguro todos los años y apuntes. Guárdala igualmente y vuelve a intentarlo más tarde para tenerla completa.";
+    ? tr("Copia completa descargada ✓ (todos los años y apuntes)")
+    : tr("Copia descargada, pero puede estar incompleta: no incluye seguro todos los años y apuntes. Guárdala igualmente y vuelve a intentarlo más tarde para tenerla completa.");
 }
 export function parseBackupFile(text: string): {
   ok: boolean; backup: unknown; error: string | null; complete: boolean;
 } {
   if (text.length > 10 * 1024 * 1024) {
     return { ok: false, backup: null, complete: false,
-      error: "Esa copia pesa más de 10 MB y no la puedo restaurar. Elige la copia descargada de la app." };
+      error: tr("Esa copia pesa más de 10 MB y no la puedo restaurar. Elige la copia descargada de la app.") };
   }
   let parsed: unknown;
   try { parsed = JSON.parse(text) as unknown; } catch {
     return { ok: false, backup: null, complete: false,
-      error: "Ese archivo no es una copia de MoneyFlow (no se ha podido leer). Elige el archivo de copia que descargaste de la app." };
+      error: tr("Ese archivo no es una copia de MoneyFlow (no se ha podido leer). Elige el archivo de copia que descargaste de la app.") };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { ok: false, backup: null, complete: false,
-      error: "Ese archivo no parece una copia de MoneyFlow. Elige el archivo de copia que descargaste de la app." };
+      error: tr("Ese archivo no parece una copia de MoneyFlow. Elige el archivo de copia que descargaste de la app.") };
   }
   const r = parsed as Record<string, unknown>;
   const looks = r.app === "MoneyFlow" || r.app === "Finanzas" || Array.isArray(r.entries)
@@ -204,7 +203,7 @@ export function parseBackupFile(text: string): {
     || "serverBackup" in r || Array.isArray(r.years);
   if (!looks) {
     return { ok: false, backup: null, complete: false,
-      error: "Ese archivo no parece una copia de MoneyFlow. Elige el archivo de copia que descargaste de la app." };
+      error: tr("Ese archivo no parece una copia de MoneyFlow. Elige el archivo de copia que descargaste de la app.") };
   }
   return { ok: true, backup: parsed, error: null,
     complete: r.complete === true };
@@ -278,11 +277,11 @@ export const isGoalAchieved = (g: Pick<Goal, "savedCents" | "targetCents">): boo
 export function validateGoalDraft(input: {
   name: string; targetText: string; currency?: Currency;
 }): { cents: number; error: string | null } {
-  if (!input.name.trim()) return { cents: NaN, error: "Pon un nombre a la meta, por ejemplo «Viaje». No se ha creado nada todavía." };
+  if (!input.name.trim()) return { cents: NaN, error: tr("Pon un nombre a la meta, por ejemplo «Viaje». No se ha creado nada todavía.") };
   const v = validatePositiveAmountText(input.targetText,
-    "el objetivo de la meta", input.currency);
+    tr("el objetivo de la meta"), input.currency);
   return v.error
-    ? { cents: v.cents, error: `${v.error} No se ha creado nada todavía.` }
+    ? { cents: v.cents, error: tr("{0} No se ha creado nada todavía.", [v.error]) }
     : v;
 }
 /** Importe libre para sumar/restar en una meta (con signo según botón). */
@@ -290,11 +289,11 @@ export function validateGoalMoveText(
   text: string, direction: "add" | "subtract", goal: Goal,
   currency: Currency = "EUR",
 ): { addCents: number; error: string | null } {
-  const v = validatePositiveAmountText(text, "un importe", currency);
+  const v = validatePositiveAmountText(text, tr("un importe"), currency);
   if (v.error) return { addCents: NaN, error: v.error };
   if (direction === "subtract" && v.cents > goal.savedCents) {
     return { addCents: NaN,
-      error: `No puedes quitar más de lo que lleva la meta (${fmtFor(currency)(goal.savedCents)}).` };
+      error: tr("No puedes quitar más de lo que lleva la meta ({0}).", [fmtFor(currency)(goal.savedCents)]) };
   }
   return { addCents: direction === "add" ? v.cents : -v.cents, error: null };
 }
@@ -312,8 +311,8 @@ export function budgetWarningOnEntry(input: {
   const after = spent + cents;
   if (after <= category.budgetCents) return null;
   return spent > category.budgetCents
-    ? `⚠️ «${category.name}» ya iba por encima de su presupuesto de ${fmt(category.budgetCents)} este mes (${fmt(spent)}); con este apunte iría a ${fmt(after)}.`
-    : `⚠️ Con este apunte te pasas del presupuesto de «${category.name}»: ${fmt(after)} de ${fmt(category.budgetCents)} este mes (te pasarías por ${fmt(after - category.budgetCents)}).`;
+    ? tr("⚠️ «{0}» ya iba por encima de su presupuesto de {1} este mes ({2}); con este apunte iría a {3}.", [category.name, fmt(category.budgetCents), fmt(spent), fmt(after)])
+    : tr("⚠️ Con este apunte te pasas del presupuesto de «{0}»: {1} de {2} este mes (te pasarías por {3}).", [category.name, fmt(after), fmt(category.budgetCents), fmt(after - category.budgetCents)]);
 }
 export type BudgetSummaryRow = {
   category: Category; spentCents: number; budgetCents: number;
@@ -359,8 +358,8 @@ export function findDuplicateCategory(
 }
 export function duplicateCategoryWarning(c: Category): string {
   return c.archived === true || c.deleted === true
-    ? `Ya tienes una categoría archivada llamada «${c.name}». Recupérala desde «Categorías archivadas» para conservar su presupuesto e histórico, en vez de crear otra igual.`
-    : `Ya tienes una categoría llamada «${c.name}». Si creas otra igual, los apuntes quedarán repartidos entre las dos y costará saber cuánto llevas.`;
+    ? tr("Ya tienes una categoría archivada llamada «{0}». Recupérala desde «Categorías archivadas» para conservar su presupuesto e histórico, en vez de crear otra igual.", [c.name])
+    : tr("Ya tienes una categoría llamada «{0}». Si creas otra igual, los apuntes quedarán repartidos entre las dos y costará saber cuánto llevas.", [c.name]);
 }
 /** Todo validado antes de crear nada: si algo está a medias, error y
  *  ninguna llamada de creación (caso «categoría a medias»). */
@@ -372,7 +371,7 @@ export function validateCategoryDraft(input: {
   group: string; duplicate: Category | null } {
   const group = groupForKind(input.kind, input.group);
   if (!input.name.trim()) {
-    return { error: "Pon un nombre a la categoría. No se ha creado nada todavía.",
+    return { error: tr("Pon un nombre a la categoría. No se ha creado nada todavía."),
       budgetCents: null, group, duplicate: null };
   }
   const duplicate = findDuplicateCategory(
@@ -384,12 +383,12 @@ export function validateCategoryDraft(input: {
   let budgetCents: number | null = null;
   if (input.budgetText.trim()) {
     const v = validatePositiveAmountText(input.budgetText,
-      "el presupuesto al mes", input.currency);
+      tr("el presupuesto al mes"), input.currency);
     // Presupuesto 0 vale (no gastar nada); validatePositive lo caza.
     const raw = parseAmount(input.budgetText);
     if (raw === 0) budgetCents = 0;
     else if (v.error) {
-      return { error: `${v.error} No se ha creado nada todavía.`,
+      return { error: tr("{0} No se ha creado nada todavía.", [v.error]),
         budgetCents: null, group, duplicate };
     } else budgetCents = v.cents;
   }
@@ -404,8 +403,7 @@ export function otherYearWarning(
   if (!m) return null;
   const year = Number(m[1]);
   if (year === dashboardYear) return null;
-  return `⚠️ La fecha es de ${year} y estás mirando ${dashboardYear}: `
-    + `el apunte se guardará en ${year} y no lo verás en las cifras de ${dashboardYear}.`;
+  return tr("⚠️ La fecha es de {0} y estás mirando {1}: el apunte se guardará en {2} y no lo verás en las cifras de {3}.", [year, dashboardYear, year, dashboardYear]);
 }
 
 // ---------- Historial ----------
@@ -417,10 +415,10 @@ export function entryAuthorLabel(
   if (name) {
     return meId != null && entry.createdBy != null
       && String(entry.createdBy) === String(meId)
-      ? "Apuntado por ti" : `Apuntado por ${name}`;
+      ? tr("Apuntado por ti") : tr("Apuntado por {0}", [name]);
   }
   if (meId != null && entry.createdBy != null
-    && String(entry.createdBy) === String(meId)) return "Apuntado por ti";
+    && String(entry.createdBy) === String(meId)) return tr("Apuntado por ti");
   return null;
 }
 export function searchEntries(entries: Entry[], query: string): Entry[] {
@@ -448,27 +446,23 @@ export function sheetOtherHouseholdName(sheet: {
 export function connectSheetWarning102(input: {
   otherHouseholdName?: string | null; pendingCancelled?: boolean;
 } = {}): string {
-  let text = "Al conectar tu hoja, la app pasará a enseñar los números "
-    + "de la hoja. Lo apuntado sin hoja dejará de verse mientras esté "
-    + "conectada: no se mezcla ni se borra, vuelve si desconectas.";
+  let text = tr("Al conectar tu hoja, la app pasará a enseñar los números de la hoja. Lo apuntado sin hoja dejará de verse mientras esté conectada: no se mezcla ni se borra, vuelve si desconectas.");
   if (input.otherHouseholdName) {
-    text += ` Ojo: esa hoja ya estaba conectada en el hogar «${input.otherHouseholdName}»; al conectarla aquí dejará de estarlo allí.`;
+    text += tr(" Ojo: esa hoja ya estaba conectada en el hogar «{0}»; al conectarla aquí dejará de estarlo allí.", [input.otherHouseholdName]);
   }
   if (input.pendingCancelled) {
-    text += " La conexión que estaba a medias (código sin escribir) se cancelará.";
+    text += tr(" La conexión que estaba a medias (código sin escribir) se cancelará.");
   }
-  return `${text} ¿Conectamos?`;
+  return tr("{0} ¿Conectamos?", [text]);
 }
 export function disconnectSheetWarning102(input: {
   pendingCancelled?: boolean;
 } = {}): string {
-  let text = "Al desconectar, dejarás de ver los números de tu hoja "
-    + "en la app y volverás a ver lo apuntado sin hoja. No se mezclan: "
-    + "lo de la hoja se queda en tu hoja.";
+  let text = tr("Al desconectar, dejarás de ver los números de tu hoja en la app y volverás a ver lo apuntado sin hoja. No se mezclan: lo de la hoja se queda en tu hoja.");
   if (input.pendingCancelled) {
-    text += " La conexión que estaba a medias (código sin escribir) se cancelará.";
+    text += tr(" La conexión que estaba a medias (código sin escribir) se cancelará.");
   }
-  return `${text} ¿Desconectamos?`;
+  return tr("{0} ¿Desconectamos?", [text]);
 }
 export function sheetResultMessage(res: unknown, fallback: string): string {
   if (typeof res !== "object" || res === null) return fallback;
@@ -479,11 +473,11 @@ export function sheetResultMessage(res: unknown, fallback: string): string {
     ? r.previousHouseholdName
     : typeof r.otherHouseholdName === "string" ? r.otherHouseholdName : null;
   if (other && !text.includes(other)) {
-    text += ` Esa hoja estaba en el hogar «${other}» y ya no está conectada allí.`;
+    text += tr(" Esa hoja estaba en el hogar «{0}» y ya no está conectada allí.", [other]);
   }
   if ((r.pendingCancelled === true || r.cancelledPending === true)
-    && !/a medias/.test(text)) {
-    text += " La conexión que estaba a medias se ha cancelado.";
+    && !/a medias|half-finished|halvferdig/i.test(text)) {
+    text += tr(" La conexión que estaba a medias se ha cancelado.");
   }
   return text;
 }
@@ -602,11 +596,11 @@ export function googleLoginArgs(
 export function googleErrorMessage(
   message: string | null | undefined, code = "",
 ): string {
-  if (code === "invalid_invite" || /invite/i.test(message ?? "")) {
-    return `${INVALID_INVITE_MESSAGE}. Pide uno nuevo a quien te invitó y vuelve a intentarlo con Google.`;
+  if (code === "invalid_invite" || /invite|invitation|invitasjon/i.test(message ?? "")) {
+    return tr("{0}. Pide uno nuevo a quien te invitó y vuelve a intentarlo con Google.", [tr(INVALID_INVITE_MESSAGE)]);
   }
   return friendlyErrorMessage(message,
-    "No se ha podido entrar con Google. Vuelve a intentarlo o entra con tu correo y contraseña.");
+    tr("No se ha podido entrar con Google. Vuelve a intentarlo o entra con tu correo y contraseña."));
 }
 export const GOOGLE_NOT_CONFIGURED_NOTE =
   "«Entrar con Google» solo aparece cuando está activado de verdad "

@@ -17,6 +17,7 @@ import {
 } from "./fin101";
 import type { AccessLevel } from "./types";
 import { friendlyErrorMessage } from "./fin102";
+import { getLang, tr } from "./i18n";
 
 declare const __SERVER_URL__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
@@ -33,7 +34,7 @@ export const SERVER_URL: string =
 
 export const APP_VERSION: string =
   // 1.0.7: token solo por cabecera, errores por allowlist.
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.10";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.11";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -344,7 +345,7 @@ export async function callAction<T>(
       if (!transient || attempt === delays.length) throw lastError;
     }
   }
-  throw lastError ?? new ApiError("No se ha podido completar.");
+  throw lastError ?? new ApiError(tr("No se ha podido completar."));
 }
 
 async function callActionOnce<T>(action: string, args: Record<string, unknown>): Promise<T> {
@@ -365,14 +366,14 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
         "content-type": "application/json",
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ action, args: payload }),
+      body: JSON.stringify({ action, args: payload, lang: getLang() }),
       signal: controller.signal,
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
-      throw new ApiError("Está tardando mucho en responder (puede estar abriendo). Espera un poco y vuelve a intentarlo.");
+      throw new ApiError(tr("Está tardando mucho en responder (puede estar abriendo). Espera un poco y vuelve a intentarlo."));
     }
-    throw new ApiError("No se ha podido conectar. Comprueba tu conexión y vuelve a intentarlo en un momento.");
+    throw new ApiError(tr("No se ha podido conectar. Comprueba tu conexión y vuelve a intentarlo en un momento."));
   } finally {
     window.clearTimeout(timer);
   }
@@ -389,33 +390,33 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
     if (isConfirmedSessionExpired(action, response.status, code, serverMsg, Boolean(token))) {
       setSessionToken(null);
       try { window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT)); } catch { /* nada */ }
-      throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, "session_expired");
+      throw new ApiError(tr("Tu sesión ha caducado. Entra otra vez, por favor."), 401, "session_expired");
     }
     if (response.status === 401 && serverMsg) {
-      throw new ApiError(sanitizeServerMessage(code, 401, serverMsg, "Esos datos no son correctos. Revisa el correo y la contraseña."),
+      throw new ApiError(sanitizeServerMessage(code, 401, serverMsg, tr("Esos datos no son correctos. Revisa el correo y la contraseña.")),
         401, code || "invalid_credentials");
     }
     if (response.status === 404 || code === "unknown_action" || code === "not_found") {
       throw new ApiError(
         serverMsg && !/unknown|not found/i.test(serverMsg)
           ? sanitizeServerMessage(code, response.status, serverMsg,
-              "Esta parte todavía no está lista. Inténtalo más tarde; tus datos están a salvo.")
-          : "Esta parte todavía no está lista en el servidor. Inténtalo más tarde; tus datos están a salvo.",
+              tr("Esta parte todavía no está lista. Inténtalo más tarde; tus datos están a salvo."))
+          : tr("Esta parte todavía no está lista en el servidor. Inténtalo más tarde; tus datos están a salvo."),
         response.status, code || "unknown_action",
       );
     }
     if (isTransientStatus(response.status)) {
       throw new ApiError(
         serverMsg ? sanitizeServerMessage(code, response.status, serverMsg,
-          "La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento.")
-          : "La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento.",
+          tr("La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento."))
+          : tr("La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento."),
         response.status, code,
       );
     }
     throw new ApiError(serverMsg
       ? sanitizeServerMessage(code, response.status, serverMsg,
-          "No se ha podido completar. Revisa los datos y vuelve a intentarlo.")
-      : "No se ha podido completar. Revisa los datos y vuelve a intentarlo.",
+          tr("No se ha podido completar. Revisa los datos y vuelve a intentarlo."))
+      : tr("No se ha podido completar. Revisa los datos y vuelve a intentarlo."),
       response.status, code);
   }
 
