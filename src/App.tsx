@@ -2,7 +2,8 @@
 // Bonita, clara y sencilla: números grandes, un color vivo por
 // sección (paleta Home Stuff), pocas cosas por pantalla y apuntar
 // un gasto en dos toques (categoría en Inicio -> importe -> Guardar).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Component, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, APP_VERSION } from "./api";
 import { AccountSection, useAuth } from "./auth";
@@ -1145,24 +1146,73 @@ function AssignRowSheet({ category, currency, onClose, onDone }: {
   );
 }
 
+/**
+ * Red de seguridad de las hojas: si algo falla al pintar el
+ * contenido, se enseña el aviso y el botón de cerrar dentro del
+ * panel, nunca una capa negra bloqueando toda la app (Pablo,
+ * 2026-12-31: «se queda en negro transparente y no me deja hacer
+ * nada»).
+ */
+class SheetErrorBoundary extends Component<
+  { onClose: () => void; children: React.ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="space-y-4">
+        <p className="font-bold text-[#db2777]">
+          {tr("Algo ha fallado al abrir esta pantalla. No se ha guardado nada; ciérrala y vuelve a intentarlo.")}
+        </p>
+        <button type="button" onClick={this.props.onClose}
+          className="spring w-full rounded-[22px] bg-[var(--surface-2)] py-4 text-xl font-extrabold">
+          {tr("Cerrar")}
+        </button>
+      </div>
+    );
+  }
+}
+
 function SheetShell({ title, color, onClose, children }: {
   title: string; color: string; onClose: () => void;
   children: React.ReactNode;
 }) {
   useLang();
   useBodyScrollLock(true);
-  return (
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  // Portal a <body>: la hoja NUNCA vive dentro de un contenedor con
+  // transform (la animación de pestaña .anim-tab lo retiene con
+  // fill both), porque un ancestro con transform convierte el
+  // `fixed` en relativo a ese contenedor: en Categorías, con la
+  // página larga y habiendo bajado, el panel quedaba miles de
+  // píxeles por debajo de la pantalla y solo se veía el fondo
+  // negro transparente bloqueando la app (Pablo, 2026-12-31).
+  // Desde <body>, inset-0 es siempre la pantalla que se ve.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
       <button type="button" aria-label={tr("Cerrar")} onClick={onClose}
         className="sheet-backdrop anim-fade absolute inset-0 bg-black/45" />
-      <div role="dialog" aria-label={title}
+      <div role="dialog" aria-modal="true" aria-label={title}
         className="sheet-panel anim-sheet relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[30px] bg-[var(--surface)] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-[30px]">
         <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-[var(--surface-2)]" />
-        <h2 className="mb-4 text-2xl font-extrabold tracking-tight"
+        <button type="button" aria-label={tr("Cerrar")} onClick={onClose}
+          className="spring absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface-2)] text-xl font-extrabold">
+          ✕
+        </button>
+        <h2 className="mb-4 pr-12 text-2xl font-extrabold tracking-tight"
           style={{ color }}>{title}</h2>
-        {children}
+        <SheetErrorBoundary onClose={onClose}>{children}</SheetErrorBoundary>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

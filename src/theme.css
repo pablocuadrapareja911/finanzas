@@ -174,7 +174,7 @@
 }
 .sheet-backdrop { touch-action: none; overscroll-behavior: none; }
 .anim-fade { animation: fade-in 0.25s ease both; }
-.anim-rise { animation: rise-in 0.45s cubic-bezier(0.32, 0.72, 0, 1) both; }
+.anim-rise { animation: rise-in 0.45s cubic-bezier(0.32, 0.72, 0, 1) backwards; }
 .today-ring { animation: pulse-ring 1.6s ease-out infinite; }
 
 .spring { transition: transform 0.32s cubic-bezier(0.34, 1.4, 0.64, 1), background-color 0.2s ease, opacity 0.2s ease; }
@@ -201,7 +201,11 @@
 }
 
 .anim-bar { animation: bar-grow 0.75s cubic-bezier(0.32, 0.72, 0, 1) both; transform-origin: bottom center; }
-.anim-tab { animation: tab-in 0.42s cubic-bezier(0.32, 0.72, 0, 1) both; }
+/* backwards (no both): con both, el transform final retenido
+   convierte el contenedor en referencia de cualquier fixed de
+   dentro y las hojas nacían fuera de pantalla en páginas largas
+   (Pablo, 2026-12-31). Las hojas además van por portal a body. */
+.anim-tab { animation: tab-in 0.42s cubic-bezier(0.32, 0.72, 0, 1) backwards; }
 .anim-nav-pop { animation: nav-pop 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 .anim-alert { animation: alert-glow 2.4s ease-in-out infinite; }
 .card-lift { transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease; }
