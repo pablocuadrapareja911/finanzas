@@ -354,11 +354,10 @@ describe("versión y servidor propio", () => {
       { cwd: appDir, encoding: "utf8" });
     expect(version.trim().startsWith("7.")).toBe(true);
     const tmp = mkdtempSync(join(tmpdir(), "moneyflow-cap-"));
-    for (const f of ["capacitor.config.ts", "package.json"]) {
-      cpSync(join(appDir, f), join(tmp, f));
-    }
-    cpSync(join(appDir, "www"), join(tmp, "www"), { recursive: true });
+    cpSync(appDir, tmp, { recursive: true,
+      filter: (src) => !src.includes("node_modules") && !src.includes("/.git") });
     symlinkSync(join(appDir, "node_modules"), join(tmp, "node_modules"));
+    execFileSync("rm", ["-rf", join(tmp, "android")]);
     const out = execFileSync("npx", ["cap", "add", "android"],
       { cwd: tmp, encoding: "utf8" });
     expect(out).toContain("android platform added");
