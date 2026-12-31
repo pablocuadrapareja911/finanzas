@@ -129,9 +129,11 @@ describe("copia completa y registro y sesión", () => {
     expect(serverBackupLooksComplete('{"allYears":true}')).toBe(true);
     expect(serverBackupLooksComplete('{"year":2026}')).toBe(false);
   });
-  test("registro cerrado pide invitación sin bloquear al primero", () => {
-    expect(registrationErrorMessage("invite_required", ""))
-      .toContain("primera cuenta");
+  test("caso Rocío: correo ya registrado lleva a iniciar sesión", () => {
+    expect(registrationErrorMessage("email_taken", ""))
+      .toContain("Ya tienes una cuenta con ese correo");
+    expect(registrationErrorMessage("email_taken", ""))
+      .toContain("No necesitas ningún código de invitación");
     expect(registrationErrorMessage("", "Otro fallo")).toBe("Otro fallo");
   });
   test("caducidad absoluta en s, ms e ISO; cookie no la pasa", () => {
@@ -188,8 +190,8 @@ describe("reconciliación con el servidor 1.0.1", () => {
         year: 2027, canCreateYearTab: true, canDisconnect: true },
     } as unknown as Dashboard;
     expect(missingSheetYear(d)).toBe(2027);
-    expect(registrationErrorMessage("registration_invite_required", ""))
-      .toContain("invitación");
+    expect(registrationErrorMessage("email_taken", ""))
+      .toContain("Inicia sesión");
   });
   test("dinero heredable se lee del aviso real del servidor", () => {
     expect(inheritedMoneyFromWarning(

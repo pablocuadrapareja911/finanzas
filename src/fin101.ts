@@ -333,13 +333,11 @@ export function registrationErrorMessage(
   code: string, serverMessage: string,
 ): string {
   const msg = serverMessage || "";
-  if (code === "registration_invite_required"
-    || code === "invite_required" || code === "registration_closed"
-    || code === "invite_only" || /invitaci/i.test(msg)) {
-    return "Ahora mismo solo se puede crear cuenta con un código de "
-      + "invitación de alguien que ya esté dentro. Pide el código, "
-      + "escríbelo en «Código de invitación» y vuelve a intentarlo. "
-      + "(La primera cuenta de todas no necesita código.)";
+  if (code === "email_taken" || /ya tienes una cuenta/i.test(msg)) {
+    return "Ya tienes una cuenta con ese correo. Inicia sesión con "
+      + "ese correo y tu contraseña, o pulsa «He olvidado mi "
+      + "contraseña» si no la recuerdas. No necesitas ningún "
+      + "código de invitación.";
   }
   if (code === "invalid_invite" || code === "invite_invalid") {
     return "Ese código no vale o ha caducado. Pide uno nuevo a quien te invitó.";

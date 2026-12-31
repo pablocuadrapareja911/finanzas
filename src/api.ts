@@ -33,7 +33,7 @@ export const SERVER_URL: string =
 
 export const APP_VERSION: string =
   // 1.0.7: token solo por cabecera, errores por allowlist.
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.7";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.8";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -210,7 +210,7 @@ export const KNOWN_ERROR_CODES = new Set([
   "household_sheet_connected", "invalid_credentials", "invite_invalid",
   "negative_only_expense", "no_free_sheet_row", "quota_exceeded",
   "redo_not_author", "redo_pending_reconcile", "redo_write_unknown",
-  "registration_invite_required", "restore_confirm_required",
+  "restore_confirm_required",
   "restore_owner_only", "session_expired", "sheet_cell_changed",
   "sheet_cell_not_numeric", "sheet_changed", "sheet_conexion_tab_occupied",
   "sheet_connect_failed", "sheet_connected_other_household",

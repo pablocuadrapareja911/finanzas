@@ -1081,16 +1081,15 @@ export function AuthScreen() {
                 <PhotoPicker name={name} photoUrl={null} onPick={setPhoto} label="Elegir foto de perfil" />
                 <div>
                   <label htmlFor="auth-invite" className={labelCls}>
-                    Código de invitación * <span className="font-semibold">
-                    (obligatorio si te han invitado)</span></label>
+                    Código de invitación <span className="font-semibold">
+                    (opcional, solo si te han invitado)</span></label>
                   <input id="auth-invite" className={`${inputCls} uppercase`}
                     value={inviteCode} autoComplete="off" maxLength={32}
-                    aria-required="true"
                     onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                    placeholder="El código que te han pasado" />
+                    placeholder="Déjalo vacío para crear tu propio hogar" />
                   <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                    {REGISTER_INVITE_EXPLANATION} Solo la primera cuenta
-                    de todas puede crearse sin código.</p>
+                    Sin código creas tu cuenta individual con tu propio
+                    hogar, separado de los demás. {REGISTER_INVITE_EXPLANATION}</p>
                 </div>
               </>
             )}
