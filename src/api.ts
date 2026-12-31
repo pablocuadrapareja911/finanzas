@@ -10,7 +10,7 @@
 // SERVER_URL se fija al compilar (build-client.mjs, variable de
 // entorno SERVER_URL) y por defecto es el Render de producción.
 
-import type { Category, Dashboard, FinKind, FinSettings, Goal, SheetStatus, Tab } from "./types";
+import type { Category, CountMode, Dashboard, FinKind, FinSettings, Goal, SheetStatus, Tab } from "./types";
 import { STARTUP_CACHE_KEY } from "./startup-cache";
 import {
   isSessionExpiredAt, readSessionExpiry, sessionCookieMaxAge,
@@ -493,7 +493,7 @@ export const api = {
     callAction<{ settings: FinSettings }>("updateUserSettings", { ...args }),
   createCategory: (args: { name: string; kind: FinKind; group: string;
     color: string; icon: string; confirmInherited?: boolean;
-    budgetCents?: number | null;
+    budgetCents?: number | null; countMode?: CountMode;
     idempotencyKey?: string }) =>
     // Servidor 1.0.1: inheritExistingMoney. confirmInherited queda
     // como tolerancia (el servidor real lo ignora).
@@ -530,8 +530,10 @@ export const api = {
       "createNextYearSheet", "createSheetYearTab", { ...args }),
   updateCategory: (args: { id: number; name?: string; color?: string;
     icon?: string; kind?: FinKind; group?: string;
-    budgetCents?: number | null }) =>
-    callAction<{ ok: boolean }>("updateCategory", { ...args }),
+    budgetCents?: number | null; countMode?: CountMode;
+    sheetCategory?: { name: string; kind: FinKind; group: string } }) =>
+    callAction<{ ok: boolean; id?: number; countMode?: CountMode }>(
+      "updateCategory", { ...args }),
   deleteCategory: (args: { id: number }) =>
     callAction<{ ok: boolean }>("deleteCategory", { ...args }),
   setBudget: (args: { categoryId: number; monthlyCents: number | null }) =>

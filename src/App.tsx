@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, APP_VERSION } from "./api";
 import { AccountSection, useAuth } from "./auth";
-import type { Category, Dashboard, Entry, FinKind, Goal, Tab } from "./types";
+import type { Category, CountMode, Dashboard, Entry, FinKind, Goal, Tab } from "./types";
 import {
   fmtFor, MONTHS, MONTHS_SHORT, newIdempotencyKey, PALETTE,
   parseAmount, SECTION_COLORS, todayKey,
@@ -1204,6 +1204,8 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                             ? c.sheetRow || c.inSheet ? tr(" · en tu hoja")
                               : tr(" · sin sitio en tu hoja (solo en la app)")
                             : tr(" · solo en la app")}
+                          {c.countMode === "subtract" ? tr(" · resta")
+                            : c.countMode === "ignore" ? tr(" · no cuenta") : ""}
                         </p>
                       </div>
                       {(() => { const d = categoryAmountDisplay(c.kind, c.annualCents); return (
@@ -1226,11 +1228,9 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                           style={{ background: "#059669" }}>
                           {tr("Poner en mi hoja")}</button>
                       )}
-                      {c.id > 0 && (
                       <button type="button" onClick={() => setEditing(c)}
                         className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
                         {tr("Nombre y color")}</button>
-                      )}
                     </div>
                     )}
                     <div className="hidden">
@@ -1636,6 +1636,14 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
                 placeholder="p. ej. compra semanal" className={inputCls} />
             </div>
           </div>
+          {category.countMode === "subtract" && Number.isFinite(cents) && cents !== 0 && (
+            <p role="status" className="rounded-2xl bg-[#db2777]/10 p-3 text-center text-lg font-extrabold text-[#db2777]">
+              {tr("Se restarán {0}", [fmt(Math.abs(cents))])}</p>
+          )}
+          {category.countMode === "ignore" && (
+            <p role="status" className="rounded-2xl bg-[var(--surface-2)] p-3 text-center font-extrabold">
+              {tr("No contará en los totales")}</p>
+          )}
           {data.mode === "sheet" && (
             <p className="rounded-2xl bg-[var(--surface-2)] p-3 text-sm font-semibold">
               
@@ -1660,6 +1668,8 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
                 ? tr("Revisar y guardar")
                 : warnings.length > 0 ? tr("Guardar igualmente")
                 : editing ? tr("Guardar corrección")
+                : category.countMode === "subtract" && preview
+                  ? tr("Guardar: se restarán {0}", [fmt(Math.abs(cents))])
                 : preview ? tr("Guardar {0}", [fmt(Math.abs(cents))]) : tr("Guardar")}
           </button>
         </div>
@@ -1681,6 +1691,8 @@ function CategorySheet({ data, category, onClose, onDone }: {
   const [icon, setIcon] = useState(category?.icon ?? "⭐");
   const [budget, setBudget] = useState(
     category?.budgetCents != null ? String(category.budgetCents / 100).replace(".", ",") : "");
+  const [countMode, setCountMode] = useState<CountMode>(
+    category?.countMode ?? "add");
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Si ya se creó y falla el presupuesto, reintentar NO duplica.
@@ -1706,14 +1718,19 @@ function CategorySheet({ data, category, onClose, onDone }: {
     let id = category?.id ?? createdId.current;
     let message = tr("Categoría guardada ✓");
     if (category) {
-      await api.updateCategory({ id: category.id, name: name.trim(), color, icon,
-        budgetCents: cents });
+      const res = await api.updateCategory({ id: category.id,
+        name: name.trim(), color, icon, budgetCents: cents, countMode,
+        // Categoría solo de la hoja: el servidor crea su ficha propia.
+        ...(category.id < 0 ? { sheetCategory: {
+          name: category.name, kind: category.kind,
+          group: category.group } } : {}) });
+      if (res.id) id = res.id;
     } else if (id === null || confirmInherited) {
       const res = await api.createCategory({
         name: name.trim(), kind, group: saveGroup, color, icon: icon || "⭐",
         // Presupuesto en la misma llamada: si algo falla después,
         // la categoría no queda creada a medias sin presupuesto.
-        budgetCents: cents,
+        budgetCents: cents, countMode,
         confirmInherited, idempotencyKey: createKey.current });
       const inheritedCents = res.inheritedCents ?? res.existingCents
         ?? res.category?.inheritedCents ?? null;
@@ -1875,6 +1892,31 @@ function CategorySheet({ data, category, onClose, onDone }: {
           </div>
         </div>
         <div>
+          <span className={labelCls}>{tr("¿Cómo cuenta esta categoría?")}</span>
+          <div className="grid grid-cols-3 gap-2" role="radiogroup"
+            aria-label={tr("¿Cómo cuenta esta categoría?")}>
+            {([
+              ["add", tr("Suma"), tr("Lo normal: lo que pongas suma.")],
+              ["subtract", tr("Resta"),
+                tr("Lo que pongas se resta. Por ejemplo, sacar efectivo del banco.")],
+              ["ignore", tr("No cuenta"),
+                tr("Solo queda apuntado; no entra en los totales.")],
+            ] as Array<[CountMode, string, string]>).map(([mode, label, hint]) => (
+              <button key={mode} type="button" role="radio"
+                aria-checked={countMode === mode}
+                onClick={() => setCountMode(mode)}
+                className="spring rounded-3xl p-3 text-left"
+                style={countMode === mode
+                  ? { background: color, color: "#fff" }
+                  : { background: "var(--surface-2)" }}>
+                <span className="block text-lg font-extrabold">{label}</span>
+                <span className="mt-1 block text-[13px] font-semibold leading-snug">
+                  {hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
           <label className={labelCls} htmlFor="cat-budget">
             
 {tr("Presupuesto al mes (opcional)")}</label>
@@ -1929,7 +1971,7 @@ function CategorySheet({ data, category, onClose, onDone }: {
           className="spring w-full rounded-[22px] py-4 text-xl font-extrabold text-white shadow-lg disabled:opacity-50"
           style={{ background: color }}>
           {save.isPending ? tr("Guardando…") : tr("Guardar categoría")}</button>
-        {category && !confirmDelete && (
+        {category && category.id > 0 && !confirmDelete && (
           <button type="button" onClick={() => setConfirmDelete(true)}
             className="spring w-full py-2 font-bold text-[#db2777]">
             

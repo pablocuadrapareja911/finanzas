@@ -6,6 +6,8 @@
 // opcional para un servidor viejo, pero ya no se piden ni se llaman.
 export type Currency = "EUR" | "USD" | "GBP" | "NOK";
 export type FinKind = "income" | "income_x" | "expense" | "saving";
+/** Cómo cuenta una categoría: suma, resta o no cuenta (1.0.16). */
+export type CountMode = "add" | "subtract" | "ignore";
 export type Tab = "inicio" | "meses" | "categorias" | "graficas" | "ajustes";
 /** Nivel de un miembro del hogar (1.0.1). */
 export type AccessLevel = "write" | "read";
@@ -18,6 +20,7 @@ export type Category = {
   inSheet?: boolean;
   /** Servidor 1.0.1: archivada con histórico (sigue contando). */
   archived?: boolean;
+  countMode?: CountMode;
   deleted?: boolean;
   inheritedCents?: number | null;
 };
