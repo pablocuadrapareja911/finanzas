@@ -52,9 +52,12 @@ export function writeActiveHouseholdId(
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+export const STARTUP_CACHE_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
 export function parseStartupSnapshot(
   raw: string | null | undefined, ownerKey: string | null,
   householdId?: number | string | null,
+  now: number = Date.now(),
 ): StartupSnapshot | null {
   if (!raw) return null;
   let parsed: unknown;
@@ -62,20 +65,25 @@ export function parseStartupSnapshot(
   if (!isRecord(parsed) || !isRecord(parsed.dashboard)) return null;
   const owner = typeof parsed.ownerKey === "string" && parsed.ownerKey
     ? parsed.ownerKey : undefined;
-  if (owner && owner !== ownerKey) return null;
+  // 1.0.7: sin dueño identificado no se pinta (podría ser de otra
+  // cuenta en el mismo móvil).
+  if (!owner || !ownerKey || owner !== ownerKey) return null;
+  const savedAt = typeof parsed.savedAt === "number" ? parsed.savedAt : undefined;
+  if (!savedAt || now - savedAt > STARTUP_CACHE_MAX_AGE_MS
+    || savedAt > now + 5 * 60 * 1000) return null;
   const dashHousehold = (parsed.dashboard as Record<string, unknown>).householdId;
   const snapHousehold = typeof parsed.householdId === "number"
     || typeof parsed.householdId === "string" ? parsed.householdId
     : typeof dashHousehold === "number" || typeof dashHousehold === "string"
       ? dashHousehold : undefined;
-  // Si sabemos el hogar activo, la copia de otro hogar no se pinta.
+  // Sin hogar identificado tampoco: nunca pintar un hogar dudoso.
+  if (snapHousehold === undefined || snapHousehold === "") return null;
   if (householdId !== null && householdId !== undefined && householdId !== ""
-    && snapHousehold !== undefined
     && String(snapHousehold) !== String(householdId)) return null;
   return {
     dashboard: parsed.dashboard as Dashboard, ownerKey: owner,
     householdId: snapHousehold,
-    savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : undefined,
+    savedAt,
   };
 }
 

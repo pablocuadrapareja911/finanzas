@@ -104,10 +104,11 @@ export function OtaBanner() {
     void App.getLaunchUrl()
       .then((launch) => { if (launch?.url) handleDeepLink(launch.url); })
       .catch(() => undefined);
-    void (async () => {
+    let lastCheck = 0;
+    const checkOta = async () => {
+      if (Date.now() - lastCheck < 60 * 60_000) return;
+      lastCheck = Date.now();
       try {
-        // Primero confirmar que este paquete vive (anti vuelta atrás
-        // innecesaria), luego ya comprobar si hay uno más nuevo.
         await CapacitorUpdater.notifyAppReady();
       } catch { /* si el plugin no responde, la app sigue igual */ }
       const result = await runOtaCheck({
@@ -140,7 +141,13 @@ export function OtaBanner() {
       } else if (result.kind !== "applied") {
         setState({ kind: "idle" });
       }
-    })();
+    };
+    void checkOta();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void checkOta();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
   if (dismissed || state.kind === "idle") return null;

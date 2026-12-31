@@ -343,10 +343,16 @@ const PENDING_JOIN_KEY = "finanzas-pending-join-code";
 
 export const pendingJoinCode = (): string => {
   try {
-    const fromUrl = new URLSearchParams(window.location.search).get("join");
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("join");
     if (fromUrl) {
-      window.localStorage.setItem(PENDING_JOIN_KEY, fromUrl.trim().toUpperCase());
-      return fromUrl.trim().toUpperCase();
+      const code = fromUrl.trim().toUpperCase().slice(0, 32);
+      window.localStorage.setItem(PENDING_JOIN_KEY, code);
+      params.delete("join");
+      const q = params.toString();
+      window.history.replaceState(null, "",
+        window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+      return code;
     }
     return window.localStorage.getItem(PENDING_JOIN_KEY) ?? "";
   } catch { return ""; }
@@ -907,6 +913,15 @@ export function AuthScreen() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const joinPending = pendingJoinCode();
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.has("reset") || p.has("email") || p.has("join")) {
+      p.delete("reset"); p.delete("email"); p.delete("join");
+      const q = p.toString();
+      window.history.replaceState(null, "",
+        window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+    }
+  }, []);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -1274,6 +1289,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const [twoFactorError, setTwoFactorError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deletePw, setDeletePw] = useState("");
+  const [sensitiveTotp, setSensitiveTotp] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
@@ -1526,7 +1542,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     if (!deletePw) { setDeleteError("Escribe tu contraseña para borrar la cuenta."); return; }
     setDeleteBusy(true);
     try {
-      await callAction<unknown>("deleteAccount", { password: deletePw });
+      await callAction<unknown>("deleteAccount",
+        { password: deletePw, totpCode: sensitiveTotp.trim() || undefined });
       await logout("Tu cuenta se ha borrado. Hasta luego.");
     } catch (e) {
       setDeleteError(errText(e, "No se ha podido borrar la cuenta."));
@@ -1573,6 +1590,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       const res = await callAction<unknown>("changeEmail", {
         newEmail: clean, email: clean,
         password: newEmailPw, currentPassword: newEmailPw,
+        totpCode: sensitiveTotp.trim() || undefined,
       });
       const updated = readUser(res);
       setUser(updated ?? { ...user, email: clean, emailVerified: false });
@@ -1860,6 +1878,17 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                 type="password" autoComplete="current-password"
                 value={newEmailPw}
                 onChange={(e) => setNewEmailPw(e.target.value)} />
+              {user.twoFactorEnabled && (
+                <>
+                  <label htmlFor="new-email-totp" className={labelCls}>
+                    Código de tu app de códigos</label>
+                  <input id="new-email-totp" className={inputCls}
+                    inputMode="numeric" autoComplete="one-time-code"
+                    value={sensitiveTotp}
+                    onChange={(e) => setSensitiveTotp(e.target.value)}
+                    placeholder="123456" maxLength={20} />
+                </>
+              )}
               {confirmNewEmail && (
                 <p role="alert" className="rounded-2xl bg-[#ff9f0a]/14 px-4 py-3 text-sm font-semibold">
                   ¿Seguro? Tu correo pasará a ser {newEmail.trim()} y
@@ -2168,6 +2197,17 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
               <label htmlFor="delete-password" className={labelCls}>Escribe tu contraseña para confirmar</label>
               <input id="delete-password" className={inputCls} type="password" autoComplete="current-password"
                 value={deletePw} onChange={(e) => setDeletePw(e.target.value)} />
+              {user.twoFactorEnabled && (
+                <>
+                  <label htmlFor="delete-totp" className={labelCls}>
+                    Código de tu app de códigos</label>
+                  <input id="delete-totp" className={inputCls}
+                    inputMode="numeric" autoComplete="one-time-code"
+                    value={sensitiveTotp}
+                    onChange={(e) => setSensitiveTotp(e.target.value)}
+                    placeholder="123456" maxLength={20} />
+                </>
+              )}
               {deleteError && <p role="alert" className={errCls}>{deleteError}</p>}
               <div className="mt-3 flex gap-2">
                 <button type="button" disabled={deleteBusy} onClick={() => void deleteAccount()}

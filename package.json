@@ -1,8 +1,8 @@
 {
   "name": "finanzas",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
-  "description": "Finanzas de Pablo: app Android y web al unísono (misma www/), patrón Home Stuff/Suscripciones.",
+  "description": "Finanzas de Pablo: app Android y web al un\u00edsono (misma www/), patr\u00f3n Home Stuff/Suscripciones.",
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {

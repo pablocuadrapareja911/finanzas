@@ -68,7 +68,7 @@ const READ_ROLES = new Set([
   "solo-mirar", "guest",
 ]);
 const WRITE_ROLES = new Set([
-  "write", "editor", "member", "admin", "owner", "can_write",
+  "write", "editor", "admin", "owner", "can_write",
   "puede_apuntar", "puede-apuntar",
 ]);
 
@@ -76,17 +76,17 @@ export function normalizeAccessLevel(input: {
   accessLevel?: string | null; level?: string | null; role?: string | null;
   canWrite?: boolean; isOwner?: boolean;
 } | null | undefined): AccessLevel {
-  if (!input) return "write"; // servidor viejo: como en la 1.0.0
-  if (input.isOwner === true) return "write";
+  // 1.0.7 fail-closed: sin nivel explícito, solo mirar.
+  // canWrite:false manda incluso sobre isOwner.
+  if (!input) return "read";
   if (input.canWrite === false) return "read";
-  if (input.canWrite === true) return "write";
-  // Servidor 1.0.1: level "editor"/"viewer" manda sobre role
-  // ("member" a secas no dice si puede apuntar).
   const raw = (input.accessLevel ?? input.level ?? input.role ?? "")
     .trim().toLowerCase();
   if (READ_ROLES.has(raw)) return "read";
+  if (input.isOwner === true) return "write";
+  if (input.canWrite === true) return "write";
   if (WRITE_ROLES.has(raw)) return "write";
-  return "write";
+  return "read";
 }
 
 export const accessLevelLabel = (level: AccessLevel): string =>
@@ -94,7 +94,7 @@ export const accessLevelLabel = (level: AccessLevel): string =>
 
 /** Mi nivel según el panel; sin dato del servidor, puede apuntar. */
 export function myAccessLevel(data: Dashboard | null | undefined): AccessLevel {
-  if (!data) return "write";
+  if (!data) return "read";
   return normalizeAccessLevel({
     accessLevel: data.myAccessLevel ?? null, level: data.level ?? null,
     role: data.myRole ?? null,

@@ -7,6 +7,12 @@ import { App } from "./App";
 import { AuthLoading, AuthProvider, AuthScreen, SessionUnreachable, useAuth } from "./auth";
 import { OtaBanner } from "./ota-native";
 import "./theme.css";
+try {
+  const theme = window.localStorage.getItem("finanzas-theme");
+  if (theme === "light" || theme === "dark") {
+    document.documentElement.setAttribute("data-theme", theme);
+  }
+} catch { /* nada */ }
 
 const queryClient = new QueryClient({
   defaultOptions: {

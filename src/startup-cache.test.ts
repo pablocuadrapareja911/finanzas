@@ -11,7 +11,8 @@ describe("arranque instantáneo", () => {
   });
   test("la copia de otra cuenta no se enseña", () => {
     const raw = JSON.stringify({
-      dashboard: { year: 2026 }, ownerKey: "rocio@test.es", savedAt: 1,
+      dashboard: { year: 2026, householdId: 1 },
+      ownerKey: "rocio@test.es", householdId: 1, savedAt: Date.now(),
     });
     expect(parseStartupSnapshot(raw, "pablo@test.es")).toBeNull();
     expect(parseStartupSnapshot(raw, "rocio@test.es")?.dashboard.year).toBe(2026);
@@ -28,7 +29,7 @@ describe("1.0.1: copia por hogar", () => {
   test("la copia de otro hogar no se pinta tras cambiar", () => {
     const raw = JSON.stringify({
       dashboard: { year: 2026, householdId: 1 },
-      ownerKey: "pablo@test.es", householdId: 1,
+      ownerKey: "pablo@test.es", householdId: 1, savedAt: Date.now(),
     });
     expect(parseSnap(raw, "pablo@test.es", 2)).toBeNull();
     expect(parseSnap(raw, "pablo@test.es", 1)?.dashboard.year).toBe(2026);
@@ -43,7 +44,7 @@ describe("1.0.1: copia por hogar", () => {
     };
     writeStartupSnapshot(storage, {
       dashboard: { year: 2026, householdId: 2 } as never,
-      ownerKey: "pablo@test.es", householdId: 2,
+      ownerKey: "pablo@test.es", householdId: 2, savedAt: Date.now(),
     });
     expect(readStartupSnapshot(storage, "pablo@test.es", 2)?.householdId).toBe(2);
     expect(readStartupSnapshot(storage, "pablo@test.es", 1)).toBeNull();

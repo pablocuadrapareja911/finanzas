@@ -185,6 +185,10 @@ export function backupDownloadMessage(complete: boolean): string {
 export function parseBackupFile(text: string): {
   ok: boolean; backup: unknown; error: string | null; complete: boolean;
 } {
+  if (text.length > 10 * 1024 * 1024) {
+    return { ok: false, backup: null, complete: false,
+      error: "Esa copia pesa más de 10 MB y no la puedo restaurar. Elige la copia descargada de la app." };
+  }
   let parsed: unknown;
   try { parsed = JSON.parse(text) as unknown; } catch {
     return { ok: false, backup: null, complete: false,

@@ -243,7 +243,7 @@ describe("callAction con servidor simulado: el token aguanta", () => {
     const env = montarEntorno([respuesta(503, { error: "Service Unavailable" })]);
     setSessionToken("token-bueno");
     await expect(callAction("createSubscription", { name: "Netflix" }))
-      .rejects.toThrow("Service Unavailable");
+      .rejects.toThrow(/tardando en abrir/);
     expect(env.llamadas()).toBe(1);
     expect(getSessionToken()).toBe("token-bueno");
   });

@@ -7,3 +7,7 @@ android/
 .env.*
 .DS_Store
 ota-out/
+*.jks
+*.b64
+*password*
+*.keystore.b64

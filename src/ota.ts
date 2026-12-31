@@ -80,6 +80,9 @@ export const parseOtaManifest = (raw: unknown): OtaManifest | null => {
   if (!isRecord(raw)) return null;
   const { version, bundleUrl, checksum, minNativeVersion } = raw;
   if (!isVersion(version) || !isVersion(minNativeVersion)) return null;
+  // Manifiesto imposible: exige una APK más nueva que la propia
+  // versión del paquete. Se rechaza entero (1.0.7).
+  if ((compareVersions(minNativeVersion, version) ?? 0) > 0) return null;
   if (typeof checksum !== "string" || !CHECKSUM_RE.test(checksum)) return null;
   if (bundleUrl !== otaBundleUrl(version)) return null;
   const requiresNativeUpdate = raw.requiresNativeUpdate === true;
@@ -123,6 +126,9 @@ export const decideOta = (args: {
   if (needsNative && (vsNative === null || vsNative > 0)) {
     return { kind: "native-update", manifest };
   }
+  // minNativeVersion por encima de la APK instalada: nunca
+  // descargar, aunque el paquete sea más nuevo que el bundle.
+  if (needsNative) return { kind: "blocked", manifest };
   if (vsBundle <= 0) return { kind: "up-to-date" }; // nunca bajar
   if (blockedVersion === manifest.version) return { kind: "blocked", manifest };
   return { kind: "download", manifest };

@@ -52,9 +52,10 @@ describe("niveles y deshacer", () => {
     expect(normalizeAccessLevel({ accessLevel: "read" })).toBe("read");
     expect(normalizeAccessLevel({ role: "viewer" })).toBe("read");
     expect(normalizeAccessLevel({ canWrite: false })).toBe("read");
-    expect(normalizeAccessLevel({ role: "member" })).toBe("write");
-    expect(normalizeAccessLevel(null)).toBe("write");
-    expect(normalizeAccessLevel({ isOwner: true, accessLevel: "read" })).toBe("write");
+    expect(normalizeAccessLevel({ role: "member" })).toBe("read"); // fail-closed
+    expect(normalizeAccessLevel(null)).toBe("read"); // fail-closed
+    expect(normalizeAccessLevel({ isOwner: true, accessLevel: "read" })).toBe("read");
+    expect(normalizeAccessLevel({ isOwner: true, canWrite: false })).toBe("read");
   });
   test("deshacer solo autor o dueño", () => {
     const e = { undone: false, authorId: 2 };
@@ -162,7 +163,7 @@ describe("reconciliación con el servidor 1.0.1", () => {
     } as unknown as Dashboard;
     expect(canWriteDashboard({ ...base, level: "viewer" })).toBe(false);
     expect(canWriteDashboard({ ...base, level: "editor" })).toBe(true);
-    expect(canWriteDashboard(base)).toBe(true);
+    expect(canWriteDashboard(base)).toBe(false); // sin nivel: solo mirar
   });
   test("createdBy decide deshacer; archivada se reconoce", () => {
     const e = { undone: false, createdBy: 2 };

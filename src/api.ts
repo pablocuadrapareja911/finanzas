@@ -32,7 +32,7 @@ export const SERVER_URL: string =
     : "https://finanzas-server-axfi.onrender.com/actions";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.6";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.7";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -89,11 +89,20 @@ const writeTokenCookie = (token: string | null, expiresAtMs?: number | null) => 
   try {
     if (typeof document === "undefined") return;
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    for (const path of new Set([cookiePath(), "/"])) {
-      document.cookie = token
-        ? `${TOKEN_KEY}=${encodeURIComponent(token)}; Max-Age=${sessionCookieMaxAge(expiresAtMs ?? getSessionExpiresAt(), Date.now(), SESSION_TTL_SECONDS)}; Path=${path}; SameSite=Lax${secure}`
-        : `${TOKEN_KEY}=; Max-Age=0; Path=${path}; SameSite=Lax${secure}`;
+    // 1.0.7: github.io es un origen compartido con las demás webs
+    // de Pablo: la cookie espejo va SOLO con Path=/finanzas (en la
+    // APK/localhost, Path=/ de ese origen propio). La cookie vieja
+    // con Path=/ en github.io se borra al escribir, para que no
+    // quede el token visible a todo el origen.
+    const path = cookiePath();
+    if (path !== "/") {
+      // Primero fuera la cookie vieja de todo el dominio compartido.
+      document.cookie =
+        `${TOKEN_KEY}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
     }
+    document.cookie = token
+      ? `${TOKEN_KEY}=${encodeURIComponent(token)}; Max-Age=${sessionCookieMaxAge(expiresAtMs ?? getSessionExpiresAt(), Date.now(), SESSION_TTL_SECONDS)}; Path=${path}; SameSite=Lax${secure}`
+      : `${TOKEN_KEY}=; Max-Age=0; Path=${path}; SameSite=Lax${secure}`;
   } catch { /* sin cookies: queda localStorage */ }
 };
 
@@ -186,6 +195,42 @@ const errorMessage = (body: unknown): string | null => {
   if (typeof body.message === "string" && body.message && body.ok === false) return body.message;
   return null;
 };
+// D1 (1.0.7): solo se enseña el mensaje del servidor si su código
+// está en esta lista (mensajes curados en español). El resto sale
+// genérico en español, nunca un error crudo en inglés.
+export const KNOWN_ERROR_CODES = new Set([
+  "backup_invalid", "category_archived", "category_duplicate",
+  "category_group_mismatch", "category_without_sheet_row",
+  "edit_not_author", "edit_pending_reconcile", "edit_write_unknown",
+  "email_taken", "entry_pending_other_sheet", "entry_pending_reconcile",
+  "entry_undone", "entry_write_unknown", "google_account_mismatch",
+  "google_app_code_invalid", "google_link_needs_email_verification",
+  "google_login_not_configured", "google_token_invalid",
+  "household_sheet_connected", "invalid_credentials", "invite_invalid",
+  "negative_only_expense", "no_free_sheet_row", "quota_exceeded",
+  "redo_not_author", "redo_pending_reconcile", "redo_write_unknown",
+  "registration_invite_required", "restore_confirm_required",
+  "restore_owner_only", "session_expired", "sheet_cell_changed",
+  "sheet_cell_not_numeric", "sheet_changed", "sheet_conexion_tab_occupied",
+  "sheet_connect_failed", "sheet_connected_other_household",
+  "sheet_create_year_unavailable", "sheet_interpretation_changed",
+  "sheet_not_configured", "sheet_not_connected", "sheet_read_failed",
+  "sheet_read_incomplete", "sheet_read_only_structure",
+  "sheet_replace_required", "sheet_row_identity_changed",
+  "sheet_row_rename_failed", "sheet_row_taken", "sheet_year_missing",
+  "totp_encryption_not_configured", "undo_not_author",
+  "undo_pending_reconcile", "undo_write_unknown", "viewer_read_only",
+  "unknown_action", "not_found",
+]);
+export function sanitizeServerMessage(
+  code: string, status: number, message: string | null,
+  fallback: string,
+): string {
+  if (!message) return fallback;
+  if (code && !KNOWN_ERROR_CODES.has(code)) return fallback;
+  if (!code && status >= 500) return fallback;
+  return friendlyErrorMessage(message, fallback);
+}
 const errorCode = (body: unknown): string => {
   if (!isRecord(body)) return "";
   if (typeof body.code === "string") return body.code;
@@ -284,7 +329,7 @@ export async function callAction<T>(
   opts: { retryDelaysMs?: number[] } = {},
 ): Promise<T> {
   const delays = SAFE_RETRY_ACTIONS.has(action)
-    ? (opts.retryDelaysMs ?? [1_500, 4_000]) : [];
+    ? (opts.retryDelaysMs ?? [1_500]) : [];
   let lastError: ApiError | null = null;
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     if (attempt > 0) {
@@ -304,7 +349,8 @@ export async function callAction<T>(
 async function callActionOnce<T>(action: string, args: Record<string, unknown>): Promise<T> {
   const token = getSessionToken();
   const payload: Record<string, unknown> = { ...args };
-  if (token && payload.sessionToken === undefined) payload.sessionToken = token;
+  // Token solo por cabecera Authorization (1.0.7), no en el cuerpo.
+  delete payload.sessionToken;
 
   let response: Response;
   const controller = new AbortController();
@@ -345,13 +391,13 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
       throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, "session_expired");
     }
     if (response.status === 401 && serverMsg) {
-      throw new ApiError(friendlyErrorMessage(serverMsg, serverMsg),
+      throw new ApiError(sanitizeServerMessage(code, 401, serverMsg, "Esos datos no son correctos. Revisa el correo y la contraseña."),
         401, code || "invalid_credentials");
     }
     if (response.status === 404 || code === "unknown_action" || code === "not_found") {
       throw new ApiError(
         serverMsg && !/unknown|not found/i.test(serverMsg)
-          ? friendlyErrorMessage(serverMsg,
+          ? sanitizeServerMessage(code, response.status, serverMsg,
               "Esta parte todavía no está lista. Inténtalo más tarde; tus datos están a salvo.")
           : "Esta parte todavía no está lista en el servidor. Inténtalo más tarde; tus datos están a salvo.",
         response.status, code || "unknown_action",
@@ -359,14 +405,14 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
     }
     if (isTransientStatus(response.status)) {
       throw new ApiError(
-        serverMsg ? friendlyErrorMessage(serverMsg,
+        serverMsg ? sanitizeServerMessage(code, response.status, serverMsg,
           "La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento.")
           : "La app está tardando en abrir. Tu sesión sigue guardada; vuelve a intentarlo en un momento.",
         response.status, code,
       );
     }
     throw new ApiError(serverMsg
-      ? friendlyErrorMessage(serverMsg,
+      ? sanitizeServerMessage(code, response.status, serverMsg,
           "No se ha podido completar. Revisa los datos y vuelve a intentarlo.")
       : "No se ha podido completar. Revisa los datos y vuelve a intentarlo.",
       response.status, code);
@@ -489,7 +535,8 @@ export const api = {
   setBudget: (args: { categoryId: number; monthlyCents: number | null }) =>
     callAction<{ ok: boolean }>("setBudget", { ...args }),
   createGoal: (args: { name: string; targetCents: number; savedCents?: number;
-    color?: string; icon?: string; deadline?: string | null }) =>
+    color?: string; icon?: string; deadline?: string | null;
+    idempotencyKey?: string }) =>
     callAction<{ goal: Goal }>("createGoal", { ...args }),
   updateGoal: (args: { id: number; name?: string; targetCents?: number;
     savedCents?: number; addCents?: number; color?: string; icon?: string;

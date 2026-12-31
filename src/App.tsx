@@ -71,10 +71,11 @@ export function App() {
   const ownerKey = ownerKeyFor(user);
   const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(
     () => readActiveHouseholdId(window.localStorage, ownerKey));
-  const cached = useMemo(
+  const cachedSnapshot = useMemo(
     () => readStartupSnapshot(
-      window.localStorage, ownerKey, activeHouseholdId)?.dashboard,
+      window.localStorage, ownerKey, activeHouseholdId),
     [ownerKey, activeHouseholdId]);
+  const cached = cachedSnapshot?.dashboard;
   const query = useQuery({
     queryKey: ["dashboard", ownerKey, activeHouseholdId, year],
     queryFn: () => api.getDashboard({ year }),
@@ -86,13 +87,16 @@ export function App() {
   });
   const data = query.data;
   useEffect(() => {
-    if (query.data && ownerKey) {
+    // Solo se guarda lo recién traído del servidor: reescribir la
+    // copia inicial renovaría su fecha sin datos nuevos (1.0.7).
+    if (query.data && ownerKey && query.dataUpdatedAt > 0
+      && query.data !== cached) {
       writeStartupSnapshot(window.localStorage, {
         dashboard: query.data, ownerKey,
-        householdId: query.data.householdId, savedAt: Date.now(),
+        householdId: query.data.householdId, savedAt: query.dataUpdatedAt,
       });
     }
-  }, [query.data, ownerKey]);
+  }, [query.data, query.dataUpdatedAt, ownerKey, cached]);
   useEffect(() => {
     const onChange = () => {
       // Cambio de hogar: fuera el panel anterior de pantalla y de
@@ -119,6 +123,15 @@ export function App() {
   const sheetNeedsConfirm = sheetInterp?.needsConfirmation === true;
   const sheetReadOnly = sheetInterp?.readOnly === true;
   const entryCanWrite = canWrite && !sheetReadOnly && !sheetNeedsConfirm;
+  const availableYears = data?.availableYears ?? data?.sheet?.availableYears
+    ?? data?.sheet?.years ?? [];
+  const currentYear = new Date().getFullYear();
+  const minYear = availableYears.length
+    ? Math.min(...availableYears) - 1 : currentYear - 5;
+  const maxYear = availableYears.length
+    ? Math.max(...availableYears, currentYear) + 1 : currentYear + 1;
+  const showingCached = Boolean(data && cached && data === cached
+    && (query.isError || query.dataUpdatedAt === 0));
   const sectionProps = {
     nowMonth, fmt, onFlash: showFlash, invalidate,
     canWrite: entryCanWrite, meId: user?.id ?? null,
@@ -142,12 +155,14 @@ export function App() {
         </div>
         <div className="flex items-center gap-1 rounded-full bg-[var(--surface-2)] p-1">
           <button type="button" aria-label="Año anterior"
-            className="spring h-9 w-9 rounded-full font-extrabold"
-            onClick={() => setYear((y) => y - 1)}>‹</button>
+            disabled={year <= minYear}
+            className="spring h-9 w-9 rounded-full font-extrabold disabled:opacity-30"
+            onClick={() => setYear((y) => Math.max(minYear, y - 1))}>‹</button>
           <span className="min-w-12 text-center font-extrabold">{year}</span>
           <button type="button" aria-label="Año siguiente"
-            className="spring h-9 w-9 rounded-full font-extrabold"
-            onClick={() => setYear((y) => y + 1)}>›</button>
+            disabled={year >= maxYear}
+            className="spring h-9 w-9 rounded-full font-extrabold disabled:opacity-30"
+            onClick={() => setYear((y) => Math.min(maxYear, y + 1))}>›</button>
         </div>
       </header>
 
@@ -186,6 +201,13 @@ export function App() {
                 Estás en modo «solo mirar» en este hogar: puedes verlo todo,
                 pero no apuntar ni borrar. Quien creó el hogar puede
                 cambiar tu nivel en Ajustes → Cuenta.
+              </div>
+            )}
+            {showingCached && cachedSnapshot?.savedAt && (
+              <div role="status" className="rounded-[22px] bg-[#d97706]/14 p-4 text-sm font-semibold">
+                Sin conexión o actualizando: datos de{" "}
+                {new Date(cachedSnapshot.savedAt).toLocaleString("es-ES")}.
+                En cuanto el servidor responda se refrescan solos.
               </div>
             )}
             {activeTab === "inicio" && data.warnings
@@ -231,8 +253,10 @@ export function App() {
             )}
             </>)}
             {activeTab === "ajustes" && (
-              <Ajustes data={data} fmt={fmt} onFlash={showFlash}
-                invalidate={invalidate} canWrite={canWrite} />
+              <Ajustes key={`${data.householdId}-${data.year}`}
+                data={data} fmt={fmt} onFlash={showFlash}
+                invalidate={invalidate} canWrite={canWrite}
+                entryCanWrite={entryCanWrite} />
             )}
           </div>
         )}
@@ -373,7 +397,8 @@ function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
   });
   if (missing === null && !sheetError) return null;
   const canCreate = missing !== null
-    && (sheetError ? sheetError.canCreateYearTab : true);
+    && sheetError?.code === "sheet_year_missing"
+    && sheetError.canCreateYearTab;
   const canDisconnect = sheetError?.canDisconnect === true
     && (data.sheet.canDisconnect ?? canWrite);
   return (
@@ -479,7 +504,7 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
           style={{ background: `${entry.categoryColor ?? "#6366f1"}22` }}>
           {entry.categoryIcon ?? "•"}</span>
         <div className="min-w-0 flex-1">
-          <p className={`truncate font-bold ${entry.undone ? "line-through opacity-50" : ""}`}>
+          <p className={`line-clamp-2 break-words font-bold ${entry.undone ? "line-through opacity-50" : ""}`}>
             {entry.categoryName ?? "Apunte"}{entry.note ? ` · ${entry.note}` : ""}</p>
           <p className="text-xs text-[var(--dim)]">
             {entry.date}{author ? ` · ${author}` : ""}
@@ -709,7 +734,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
               <li key={b.category.id}>
                 <div className="flex items-center gap-2 text-sm font-bold">
                   <span>{b.category.icon}</span>
-                  <span className="min-w-0 flex-1 truncate">{b.category.name}</span>
+                  <span className="min-w-0 flex-1 line-clamp-2 break-words">{b.category.name}</span>
                   <span style={{ color: b.over ? "#db2777" : "#059669" }}>
                     {b.over
                       ? `te pasas por ${fmt(-b.leftCents)}`
@@ -756,7 +781,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
         </Card>
       )}
 
-      <HistoryCard data={data} fmt={fmt} onFlash={onFlash}
+      <HistoryCard key={`${data.householdId}-${data.year}`} data={data} fmt={fmt} onFlash={onFlash}
         invalidate={invalidate} canWrite={canWrite} meId={meId}
         isOwner={isOwner} />
     </>
@@ -843,7 +868,7 @@ function Meses({ data, nowMonth, fmt }: { data: Dashboard; nowMonth: number; fmt
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl"
                   style={{ background: `${c.color}22` }}>{c.icon}</span>
                 <div className="min-w-0 flex-1">
-                  <p className={`truncate font-bold ${isArchivedCategory(c) ? "opacity-60" : ""}`}>
+                  <p className={`line-clamp-2 break-words font-bold ${isArchivedCategory(c) ? "opacity-60" : ""}`}>
                     {c.name}{isArchivedCategory(c) ? " · archivada" : ""}</p>
                   <p className="text-xs text-[var(--dim)]">{c.group} · {KIND_LABEL[c.kind]}</p>
                 </div>
@@ -916,7 +941,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                         className="spring flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-xl"
                         style={{ background: `${c.color}22` }}>{c.icon}</button>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-bold">{c.name}</p>
+                        <p className="line-clamp-2 break-words font-bold">{c.name}</p>
                         <p className="text-xs text-[var(--dim)]">
                           {MONTHS[nowMonth - 1]}: {fmt(monthAmount)}
                           {data.mode === "sheet"
@@ -972,7 +997,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
               <li key={`del-${c.id}`} className="flex items-center gap-3 py-2.5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl opacity-60"
                   style={{ background: `${c.color}22` }}>{c.icon}</span>
-                <span className="min-w-0 flex-1 truncate font-bold opacity-70">
+                <span className="min-w-0 flex-1 line-clamp-2 break-words font-bold opacity-70">
                   {c.name} · archivada
                   {c.budgetCents !== null
                     ? ` · presupuesto ${fmt(c.budgetCents)}/mes` : ""}</span>
@@ -1704,9 +1729,10 @@ function GoalManager({ goal, fmt, currency, onFlash, invalidate }: {
   );
 }
 
-function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
+function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
   data: Dashboard; fmt: Fmt; onFlash: (m: string) => void;
   invalidate: () => Promise<unknown>; canWrite: boolean;
+  entryCanWrite: boolean;
 }) {
   const settings = data.settings;
   const update = useMutation({
@@ -1739,6 +1765,11 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
   });
   const [pendingCurrency, setPendingCurrency] =
     useState<Dashboard["settings"]["currency"] | null>(null);
+  const [leisureLocal, setLeisureLocal] = useState<number | null>(null);
+  const [themeChoice, setThemeChoice] = useState<string>(() => {
+    try { return window.localStorage.getItem("finanzas-theme") ?? "auto"; }
+    catch { return "auto"; }
+  });
   const [sheetUrl, setSheetUrl] = useState("");
   const [sheetCode, setSheetCode] = useState("");
   const [sheetMsg, setSheetMsg] = useState("");
@@ -1800,7 +1831,8 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
         name: goalName, targetText: goalTarget,
         currency: data.settings.currency });
       if (v.error) throw new Error(v.error);
-      return api.createGoal({ name: goalName.trim(), targetCents: v.cents });
+      return api.createGoal({ name: goalName.trim(), targetCents: v.cents,
+        idempotencyKey: crypto.randomUUID() });
     },
     onSuccess: () => {
       setGoalName(""); setGoalTarget(""); onFlash("Meta creada 🎯"); void invalidate();
@@ -1885,7 +1917,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
             <div className="flex gap-2">
               {(["EUR", "USD", "GBP", "NOK"] as const).map((c) => (
                 <button key={c} type="button"
-                  disabled={!canWrite || settings.currency === c}
+                  disabled={!entryCanWrite || settings.currency === c}
                   onClick={() => setPendingCurrency(c)}
                   className="spring flex-1 rounded-2xl py-3 font-extrabold"
                   style={settings.currency === c
@@ -1918,13 +1950,52 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
           </div>
           <div>
             <label className={labelCls} htmlFor="leisure-pct">
-              Ocio: {settings.leisurePct}% de tus ingresos de trabajo
+              Ocio: {leisureLocal ?? settings.leisurePct}% de tus ingresos de trabajo
               (más ingresos X)</label>
             <input id="leisure-pct" type="range" min={0} max={50} step={1}
-              value={settings.leisurePct} disabled={!canWrite} className="w-full accent-[#d97706]"
-              onChange={(e) => update.mutate({ leisurePct: Number(e.target.value) })} />
+              value={leisureLocal ?? settings.leisurePct}
+              disabled={!entryCanWrite} className="w-full accent-[#d97706]"
+              onChange={(e) => setLeisureLocal(Number(e.target.value))}
+              onPointerUp={() => {
+                if (leisureLocal !== null
+                  && leisureLocal !== settings.leisurePct) {
+                  update.mutate({ leisurePct: leisureLocal });
+                }
+                setLeisureLocal(null);
+              }}
+              onBlur={() => {
+                if (leisureLocal !== null
+                  && leisureLocal !== settings.leisurePct) {
+                  update.mutate({ leisurePct: leisureLocal });
+                }
+                setLeisureLocal(null);
+              }} />
             <div className="flex justify-between text-xs font-bold text-[var(--dim)]">
               <span>0%</span><span>20% (tu hoja)</span><span>50%</span></div>
+          </div>
+          <div>
+            <span className={labelCls}>Tema</span>
+            <div className="flex gap-2">
+              {([["auto", "Automático"], ["light", "Claro"],
+                ["dark", "Oscuro"]] as const).map(([value, label]) => (
+                <button key={value} type="button" aria-pressed={themeChoice === value}
+                  onClick={() => {
+                    setThemeChoice(value);
+                    try {
+                      window.localStorage.setItem("finanzas-theme", value);
+                      if (value === "auto") {
+                        document.documentElement.removeAttribute("data-theme");
+                      } else {
+                        document.documentElement.setAttribute("data-theme", value);
+                      }
+                    } catch { /* nada */ }
+                  }}
+                  className="spring flex-1 rounded-2xl py-3 font-extrabold"
+                  style={themeChoice === value
+                    ? { background: "#ea580c", color: "#fff" }
+                    : { background: "var(--surface-2)" }}>{label}</button>
+              ))}
+            </div>
           </div>
           <div>
             <span className={labelCls}>Secciones visibles</span>
@@ -1983,6 +2054,10 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
             podrás conectarla aquí y la app enseñará sus números tal cual.</p>
         ) : (
           <div className="space-y-4">
+            {!canWrite ? (
+              <p className="font-semibold">Modo «solo mirar»: conectar la hoja
+                lo hace quien puede apuntar en este hogar.</p>
+            ) : (<>
             <ol className="list-decimal space-y-2 pl-5 font-semibold leading-relaxed">
               <li>Abre tu hoja de Google → Compartir → añade este correo como
                 <strong> Editor</strong> (desmarca «Notificar»):
@@ -2007,7 +2082,8 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
               className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white disabled:opacity-50"
               style={{ background: "#059669" }}>
               {connect.isPending ? "Conectando…" : "Conectar mi hoja"}</button>
-            {(sheet.pending || sheetPendingLocal) && (
+            </>)}
+            {(sheet.pending || sheetPendingLocal) && canWrite && (
               <div className="space-y-3 rounded-[22px] bg-[var(--surface-2)] p-4">
                 <p className="font-semibold">
                   En tu hoja ha aparecido una pestaña nueva,
@@ -2017,7 +2093,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
                     onChange={(e) => setSheetCode(e.target.value.toUpperCase())}
                     placeholder="CÓDIGO" aria-label="Código de conexión de tu hoja"
                     className={`${inputCls} text-center !text-2xl font-extrabold tracking-[0.3em]`} />
-                  <button type="button" disabled={verify.isPending || sheetCode.trim().length < 4}
+                  <button type="button" disabled={verify.isPending || sheetCode.trim().length < 4 || !canWrite}
                     onClick={() => verify.mutate()}
                     className="spring shrink-0 rounded-2xl px-5 font-extrabold text-white disabled:opacity-50"
                     style={{ background: "#6366f1" }}>Vale</button>
@@ -2052,7 +2128,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
             </div>
           </div>
         )}
-        {data.mode === "sheet" && canWrite && (
+        {data.mode === "sheet" && entryCanWrite && data.sheetError?.code === "sheet_year_missing" && (
           <div className="mt-4 rounded-[22px] bg-[var(--surface-2)] p-4">
             <p className="font-bold">🎉 Año nuevo</p>
             <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
@@ -2075,14 +2151,14 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
         <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
           {GOALS_EXPLANATION}</p>
         <div className="space-y-4">
-          {data.goals.map((g) => canWrite ? (
+          {data.goals.map((g) => entryCanWrite ? (
             <GoalManager key={g.id} goal={g} fmt={fmt}
               currency={data.settings.currency} onFlash={onFlash}
               invalidate={invalidate} />
           ) : (
             <GoalRow key={g.id} goal={g} fmt={fmt} />
           ))}
-          {canWrite && (<>
+          {entryCanWrite && (<>
           <div className="grid grid-cols-[1fr_8rem] gap-2">
             <input value={goalName} onChange={(e) => setGoalName(e.target.value)}
               placeholder="Nombre *, p. ej. Viaje" maxLength={60}
@@ -2124,6 +2200,10 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
+                if (file.size > 10 * 1024 * 1024) {
+                  onFlash("Esa copia pesa más de 10 MB y no la puedo restaurar.");
+                  return;
+                }
                 const parsed = parseBackupFile(await file.text());
                 if (!parsed.ok) { onFlash(parsed.error!); return; }
                 setRestoreFile({ name: file.name,
@@ -2137,7 +2217,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite }: {
                 {restoreFile.complete ? "" : " (puede estar incompleta)"}.
                 {" "}{RESTORE_BACKUP_WARNING}</p>
               <div className="mt-2 grid grid-cols-2 gap-2">
-                <button type="button" disabled={restoreData.isPending}
+                <button type="button" disabled={restoreData.isPending || !entryCanWrite}
                   onClick={() => restoreData.mutate()}
                   className="spring rounded-2xl py-2.5 font-extrabold text-white disabled:opacity-50"
                   style={{ background: "#db2777" }}>

@@ -82,6 +82,14 @@ describe("decideOta", () => {
   test("versión nueva compatible: descargar", () => {
     expect(decideOta({ manifest: manifest(), ...base }).kind).toBe("download");
   });
+  test("minNative imposible: nunca descargar (1.0.7)", () => {
+    expect(parseOtaManifest(manifestRaw({ minNativeVersion: "9.9.9" })))
+      .toBeNull();
+    const m = { ...manifest(), version: "1.0.5", minNativeVersion: "9.9.9" };
+    expect(decideOta({ manifest: m, bundleVersion: "1.0.4",
+      nativeVersion: "1.0.6", blockedVersion: null }).kind)
+      .not.toBe("download");
+  });
   test("nunca bajar ni reaplicar la misma", () => {
     expect(decideOta({ manifest: manifest(), ...base, bundleVersion: "1.0.5" }).kind)
       .toBe("up-to-date");
