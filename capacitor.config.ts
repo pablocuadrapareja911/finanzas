@@ -1,5 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
+// MoneyFlow (antes Finanzas, renombrada en la 1.0.9): appId y
+// esquema finanzas:// se quedan para que la OTA llegue sola.
 const config: CapacitorConfig = {
   appId: "com.finanzas.app",
   appName: "MoneyFlow",
