@@ -549,6 +549,9 @@ export const api = {
   updateFinSettings: (args: { currency?: FinSettings["currency"];
     leisurePct?: number; visibleSections?: Tab[] }) =>
     callAction<{ settings: FinSettings }>("updateFinSettings", { ...args }),
+  setLastAccountsAt: (args: { at: number | null }) =>
+    callAction<{ ok: boolean; lastAccountsAt: number | null }>(
+      "setLastAccountsAt", { ...args }),
   sheetStatus: () => callAction<SheetStatus>("sheetStatus", {}),
   connectSheet: (args: { urlOrId: string; year?: number;
     replace?: boolean; moveSheet?: boolean }) =>

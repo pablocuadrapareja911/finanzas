@@ -53,6 +53,8 @@ export type Goal = {
 };
 export type FinSettings = {
   currency: Currency; leisurePct: number; visibleSections: Tab[];
+  /** 1.0.14: última vez que se hicieron las cuentas (ms) o null. */
+  lastAccountsAt?: number | null;
   /** 1.0.2: "user" si la personalización es por persona. */
   scope?: "user" | "household" | string | null;
 };

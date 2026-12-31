@@ -338,7 +338,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.13");
+    expect(pkg.version).toBe("1.0.14");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as

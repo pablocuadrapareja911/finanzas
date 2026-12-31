@@ -700,6 +700,105 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
   );
 }
 
+// 1.0.14: última vez que se hicieron las cuentas (por hogar).
+function lastAccountsAgo(at: number): string {
+  const mins = Math.floor((Date.now() - at) / 60_000);
+  if (mins < 1) return tr("ahora mismo");
+  if (mins < 60) return tr("hace {0} min", [mins]);
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours === 1 ? tr("hace 1 hora") : tr("hace {0} horas", [hours]);
+  const days = Math.floor(hours / 24);
+  if (days === 1) return tr("ayer");
+  if (days < 30) return tr("hace {0} días", [days]);
+  const months = Math.floor(days / 30);
+  return months === 1 ? tr("hace 1 mes") : tr("hace {0} meses", [months]);
+}
+const toLocalInput = (at: number): string => {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+function LastAccountsCard({ data, canWrite, onFlash, invalidate }: {
+  data: Dashboard; canWrite: boolean;
+  onFlash: (m: string) => void; invalidate: () => Promise<unknown>;
+}) {
+  useLang();
+  const at = data.settings.lastAccountsAt ?? null;
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const save = useMutation({
+    mutationFn: (next: number | null) => api.setLastAccountsAt({ at: next }),
+    onSuccess: async () => {
+      setEditing(false);
+      onFlash(tr("Apuntado ✓"));
+      await invalidate();
+    },
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "",
+      tr("No se ha podido guardar. Vuelve a intentarlo."),
+      data.settings.currency)),
+  });
+  return (
+    <Card color="#0284c7" delay={30}>
+      <SectionTitle color="#0284c7">
+        {tr("Última vez que hiciste las cuentas")}</SectionTitle>
+      {at ? (
+        <p className="text-lg font-extrabold">
+          {new Date(at).toLocaleString(localeTag(), {
+            day: "numeric", month: "long", year: "numeric",
+            hour: "2-digit", minute: "2-digit" })}
+          <span className="ml-2 text-sm font-bold text-[#0284c7]">
+            ({lastAccountsAgo(at)})</span>
+        </p>
+      ) : (
+        <p className="font-semibold text-[var(--dim)]">
+          {tr("Todavía no lo has apuntado.")}</p>
+      )}
+      {canWrite && !editing && (
+        <div className="mt-3 flex gap-2">
+          <button type="button" disabled={save.isPending}
+            onClick={() => save.mutate(Date.now())}
+            className="spring flex-1 rounded-2xl bg-[#0284c7] py-3 font-extrabold text-white disabled:opacity-50">
+            {tr("He hecho las cuentas ahora")}</button>
+          <button type="button"
+            onClick={() => { setValue(toLocalInput(at ?? Date.now())); setEditing(true); }}
+            className="spring rounded-2xl bg-[var(--surface-2)] px-4 py-3 font-extrabold">
+            {tr("Corregir")}</button>
+        </div>
+      )}
+      {canWrite && editing && (
+        <div className="mt-3 space-y-2">
+          <label className="block text-sm font-bold text-[var(--dim)]"
+            htmlFor="last-accounts-at">
+            {tr("Fecha y hora en que hiciste las cuentas")}</label>
+          <input id="last-accounts-at" type="datetime-local" value={value}
+            max={toLocalInput(Date.now())}
+            onChange={(e) => setValue(e.target.value)}
+            className="w-full rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-lg font-semibold outline-none focus:border-[#0284c7]" />
+          <div className="flex gap-2">
+            <button type="button" disabled={save.isPending || !value}
+              onClick={() => {
+                const ms = new Date(value).getTime();
+                if (Number.isFinite(ms)) save.mutate(ms);
+              }}
+              className="spring flex-1 rounded-2xl bg-[#0284c7] py-3 font-extrabold text-white disabled:opacity-50">
+              {tr("Guardar")}</button>
+            <button type="button" onClick={() => setEditing(false)}
+              className="spring rounded-2xl bg-[var(--surface-2)] px-4 py-3 font-extrabold">
+              {tr("Cancelar")}</button>
+          </div>
+          {at && (
+            <button type="button" disabled={save.isPending}
+              onClick={() => save.mutate(null)}
+              className="spring w-full py-1 text-sm font-bold text-[var(--dim)] underline">
+              {tr("Borrar esta marca")}</button>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meId, isOwner }: SectionProps) {
   useLang();
   const s = data.summary;
@@ -741,6 +840,9 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
           {tr("Este mes")} ({tr(MONTHS[nowMonth - 1]!)}): {fmt(month.balanceCents)}  {tr("de balance")}
 </p>
       </section>
+
+      <LastAccountsCard data={data} canWrite={canWrite}
+        onFlash={onFlash} invalidate={invalidate} />
 
       {isFreshStart(data) && (
         <Card color="#059669" delay={40}>
