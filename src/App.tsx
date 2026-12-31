@@ -14,7 +14,7 @@ import {
 } from "./lib";
 import { AnimatedMoney, Card, Icon, ICONS, ProgressBar, SectionTitle } from "./ui";
 import {
-  ExpenseDonut, IncomeVsExpense, LeisureChart, SavingsChart,
+  ExpenseDonut, IncomeVsExpense, SavingsChart,
 } from "./charts";
 import {
   HOUSEHOLD_CHANGED_EVENT, ownerKeyFor, readActiveHouseholdId,
@@ -69,7 +69,17 @@ export function App() {
   const [tab, setTab] = useState<Tab>("inicio");
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [flash, setFlash] = useState("");
-  const [addFor, setAddFor] = useState<Category | null | "picker">(null);
+  const [addFor, setAddFor] = useState<
+    { category: Category | null; month?: number } | null>(null);
+  const [showApuntarHint, setShowApuntarHint] = useState(() => {
+    try { return !window.localStorage.getItem("moneyflow-apuntar-hint"); }
+    catch { return false; }
+  });
+  const dismissApuntarHint = () => {
+    setShowApuntarHint(false);
+    try { window.localStorage.setItem("moneyflow-apuntar-hint", "1"); }
+    catch { /* nada */ }
+  };
   const flashTimer = useRef<number | undefined>(undefined);
   const showFlash = (msg: string) => {
     setFlash(msg);
@@ -167,7 +177,7 @@ export function App() {
             disabled={year <= minYear}
             className="spring h-9 w-9 rounded-full font-extrabold disabled:opacity-30"
             onClick={() => setYear((y) => Math.max(minYear, y - 1))}>‹</button>
-          <span className="min-w-12 text-center font-extrabold">{year}</span>
+          <span className="min-w-16 text-center text-sm font-extrabold">{tr("Año")} {year}</span>
           <button type="button" aria-label={tr("Año siguiente")}
             disabled={year >= maxYear}
             className="spring h-9 w-9 rounded-full font-extrabold disabled:opacity-30"
@@ -234,21 +244,25 @@ export function App() {
                 onFlash={showFlash} invalidate={invalidate}
                 onAjustes={() => setTab("ajustes")} />
             ) : (<>
-            {activeTab === "inicio" && sheetInterp && (
+            {activeTab === "inicio" && sheetInterp
+              && (sheetInterp.needsConfirmation
+                || sheetInterp.questions.length > 0) && (
               <SheetInterpretationCard data={data} canWrite={canWrite}
                 onFlash={showFlash} invalidate={invalidate}
                 onAjustes={() => setTab("ajustes")} compact />
             )}
             {activeTab === "inicio" && (
               <Inicio data={data} {...sectionProps}
-                onAdd={(c) => setAddFor(c)} />
+                onAdd={(c, month) => setAddFor({ category: c, month })} />
             )}
             {activeTab === "meses" && (
-              <Meses data={data} nowMonth={nowMonth} fmt={fmt} />
+              <Meses data={data} nowMonth={nowMonth} fmt={fmt}
+                canWrite={entryCanWrite}
+                onAdd={(c, month) => setAddFor({ category: c, month })} />
             )}
             {activeTab === "categorias" && (
               <Categorias data={data} {...sectionProps}
-                onAdd={(c) => setAddFor(c)} />
+                onAdd={(c, month) => setAddFor({ category: c, month })} />
             )}
             {activeTab === "graficas" && (
               <>
@@ -256,10 +270,6 @@ export function App() {
                   currentMonth={nowMonth} />
                 <ExpenseDonut categories={data.categories} currency={currency} />
                 <SavingsChart months={data.months} currency={currency} />
-                <LeisureChart budgetCents={data.summary.leisureBudgetCents}
-                  spentCents={data.summary.leisureSpentCents}
-                  balanceCents={data.summary.leisureBalanceCents}
-                  leisurePct={data.settings.leisurePct} currency={currency} />
               </>
             )}
             </>)}
@@ -273,12 +283,23 @@ export function App() {
         )}
       </main>
 
+      {entryCanWrite && data && showApuntarHint && (
+        <div role="status" className="anim-rise fixed bottom-44 right-5 z-40 w-64 rounded-[22px] bg-[#14141c] p-4 text-white shadow-2xl">
+          <p className="font-extrabold">{tr("Aquí apuntas gastos e ingresos")}</p>
+          <a href="./tutorial.html" target="_blank" rel="noreferrer"
+            className="mt-1 block font-bold text-[#a5b4fc] underline">
+            {tr("Ver el mini tutorial")}</a>
+          <button type="button" onClick={dismissApuntarHint}
+            className="spring mt-3 w-full rounded-2xl bg-white/15 py-2.5 font-extrabold">
+            {tr("Vale, entendido")}</button>
+        </div>
+      )}
       {entryCanWrite && data && (
       <button type="button" aria-label={tr("Apuntar un gasto o ingreso")}
-        onClick={() => setAddFor("picker")}
-        className="spring fixed bottom-24 right-5 z-40 flex h-16 w-16 items-center justify-center rounded-full text-white shadow-[0_12px_30px_rgba(99,102,241,0.45)]"
+        onClick={() => { dismissApuntarHint(); setAddFor({ category: null }); }}
+        className="spring fixed bottom-24 right-5 z-40 flex h-16 items-center gap-1 rounded-full px-6 text-lg font-extrabold text-white shadow-[0_12px_30px_rgba(99,102,241,0.45)]"
         style={{ background: "linear-gradient(145deg,#6366f1,#7c3aed)" }}>
-        <Icon path={ICONS.plus} size={30} />
+        <Icon path={ICONS.plus} size={28} /> {tr("Apuntar")}
       </button>
       )}
 
@@ -291,7 +312,7 @@ export function App() {
             return (
               <button key={t.id} type="button" onClick={() => setTab(t.id)}
                 aria-current={active ? "page" : undefined}
-                className="spring flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] font-bold"
+                className="spring flex flex-1 flex-col items-center gap-0.5 py-3 text-[13px] font-bold"
                 style={{ color: active ? color : "var(--dim)" }}>
                 <span className={active ? "anim-nav-pop" : ""}>
                   <Icon path={ICONS[t.id]} size={24} /></span>
@@ -306,7 +327,7 @@ export function App() {
 
       {addFor !== null && data && entryCanWrite && (
         <AddEntrySheet data={data}
-          initial={addFor === "picker" ? null : addFor}
+          initial={addFor.category} initialMonth={addFor.month}
           onClose={() => setAddFor(null)}
           onDone={(msg) => { setAddFor(null); showFlash(msg); void invalidate(); }} />
       )}
@@ -323,7 +344,7 @@ export function App() {
 type Fmt = (cents: number) => string;
 type SectionProps = {
   data: Dashboard; nowMonth: number; fmt: Fmt;
-  onAdd: (c: Category) => void; onFlash: (m: string) => void;
+  onAdd: (c: Category | null, month?: number) => void; onFlash: (m: string) => void;
   invalidate: () => Promise<unknown>;
   canWrite: boolean; meId: number | string | null; isOwner: boolean;
 };
@@ -540,12 +561,12 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
           {!entry.undone && (
             <>
               <button type="button" onClick={() => onEdit(entry)}
-                className="spring rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold">
+                className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
                 
 {tr("Editar")}</button>
               {!confirmUndo ? (
                 <button type="button" onClick={() => setConfirmUndo(true)}
-                  className="spring rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold">
+                  className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
                   
 {tr("Deshacer")}</button>
               ) : (
@@ -553,11 +574,11 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
                   <span className="text-xs font-bold">{tr("¿Deshacer este apunte?")}</span>
                   <button type="button" disabled={undo.isPending}
                     onClick={() => undo.mutate()}
-                    className="spring rounded-full px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                    className="spring rounded-full px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
                     style={{ background: "#db2777" }}>
                     {undo.isPending ? tr("Deshaciendo…") : tr("Sí, deshacer")}</button>
                   <button type="button" onClick={() => setConfirmUndo(false)}
-                    className="spring rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold">
+                    className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
                     
 {tr("Mejor no")}</button>
                 </>
@@ -590,6 +611,7 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
 }) {
   useLang();
   const [query, setQuery] = useState("");
+  const [showSearch, setShowSearch] = useState(false);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -614,6 +636,12 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
   return (
     <Card color="#0284c7" delay={360}>
       <SectionTitle color="#0284c7">{tr("Historial completo")}</SectionTitle>
+      {!showSearch && (
+        <button type="button" onClick={() => setShowSearch(true)}
+          className="spring mb-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-extrabold">
+          {tr("Buscar un apunte")}</button>
+      )}
+      {showSearch && (<>
       <div className="flex gap-2">
         <label className="sr-only" htmlFor="history-search">{tr("Buscar en el historial")}</label>
         <input id="history-search" value={query}
@@ -630,10 +658,11 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
       {entries === null && (
         <button type="button" disabled={loading}
           onClick={() => void load(0, "")}
-          className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-2.5 font-bold disabled:opacity-50">
+          className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold disabled:opacity-50">
           
 {tr("Ver todos los apuntes")}</button>
       )}
+      </>)}
       {shown.length === 0 ? (
         <p className="mt-3 text-[var(--dim)]">
           {query ? tr("Ningún apunte coincide con esa búsqueda.")
@@ -686,6 +715,10 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
     enabled: !householdDisplayName(data),
     staleTime: 60_000, retry: false,
   });
+  const [guideDismissed, setGuideDismissed] = useState(() => {
+    try { return Boolean(window.localStorage.getItem("moneyflow-guide-done")); }
+    catch { return false; }
+  });
   const homeName = householdDisplayName(data) ?? (() => {
     const res = householdsQuery.data as
       { households?: Array<{ id?: unknown; name?: unknown }> } | undefined;
@@ -699,13 +732,13 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
         style={{ background: "linear-gradient(140deg,#6366f1,#7c3aed 70%)" }}>
         <p className="font-extrabold text-white/90">
           🏠 {homeName ?? tr("Tu hogar")}</p>
-        <p className="mt-2 font-bold text-white/80">{tr("Ahorrado en")} {data.year}</p>
+        <p className="mt-2 font-bold text-white/80">{tr("Ahorrado en")} {data.year} · {tr("este año")}</p>
         <AnimatedMoney cents={s.savingsCents} currency={currency}
           className="block text-5xl font-extrabold tracking-tight" />
         <p className="mt-2 text-sm font-semibold text-white/85">
           {tr(SAVINGS_EXPLANATION)}</p>
         <p className="mt-2 font-semibold text-white/85">
-          {tr(MONTHS[nowMonth - 1]!)}: {fmt(month.balanceCents)}  {tr("de balance")}
+          {tr("Este mes")} ({tr(MONTHS[nowMonth - 1]!)}): {fmt(month.balanceCents)}  {tr("de balance")}
 </p>
       </section>
 
@@ -716,20 +749,58 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
         </Card>
       )}
 
+      {canWrite && !guideDismissed && data.entries.length === 0 && (
+        <Card color="#059669" delay={40}>
+          <SectionTitle color="#059669">{tr("Apuntar tu primer gasto o ingreso")}</SectionTitle>
+          <ol className="list-decimal space-y-1.5 pl-5 font-semibold">
+            <li>{tr("Toca «+ Apuntar»")}</li>
+            <li>{tr("Elige la categoría")}</li>
+            <li>{tr("Pon el importe y la fecha, y guarda")}</li>
+          </ol>
+          <a href="./tutorial.html" target="_blank" rel="noreferrer"
+            className="mt-3 block font-extrabold text-[#059669] underline">
+            {tr("Ver el mini tutorial")}</a>
+          <button type="button" onClick={() => {
+              setGuideDismissed(true);
+              try { window.localStorage.setItem("moneyflow-guide-done", "1"); }
+              catch { /* nada */ }
+            }}
+            className="spring mt-3 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-extrabold">
+            {tr("Vale, entendido")}</button>
+        </Card>
+      )}
+      {canWrite && quick.length > 0 && (
+      <Card color="#6366f1" delay={240}>
+        <SectionTitle color="#6366f1">{tr("Apuntar en dos toques")}</SectionTitle>
+        <div className="grid grid-cols-4 gap-2">
+          {quick.map((c, i) => (
+            <button key={c.id} type="button" onClick={() => onAdd(c)}
+              className="spring anim-pop flex flex-col items-center gap-1 rounded-3xl bg-[var(--surface-2)] px-1 py-3"
+              style={{ animationDelay: `${i * 50}ms` }}
+              aria-label={tr("Apuntar en {0}", [c.name])}>
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl text-xl"
+                style={{ background: `${c.color}22` }}>{c.icon}</span>
+              <span className="line-clamp-2 text-center text-[13px] font-bold leading-tight">
+                {c.name}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Card color="#059669" delay={60} className="!p-4">
-          <p className="text-sm font-bold text-[#059669]">{tr("Ingresos")} {data.year}</p>
+          <p className="text-sm font-bold text-[#059669]">{tr("Ingresos")} · {tr("este año")}</p>
           <AnimatedMoney cents={s.incomeCents + s.incomeXCents} currency={currency}
             className="block text-2xl font-extrabold" />
           <p className="text-xs text-[var(--dim)]">
             {tr("Trabajo")} {fmt(s.incomeCents)} · X {fmt(s.incomeXCents)}</p>
         </Card>
         <Card color="#db2777" delay={120} className="!p-4">
-          <p className="text-sm font-bold text-[#db2777]">{tr("Gastos")} {data.year}</p>
+          <p className="text-sm font-bold text-[#db2777]">{tr("Gastos")} · {tr("este año")}</p>
           <AnimatedMoney cents={s.expenseCents} currency={currency}
             className="block text-2xl font-extrabold" />
           <p className="text-xs text-[var(--dim)]">
-            {tr(MONTHS[nowMonth - 1]!)}: {fmt(month.expenseCents)}</p>
+            {tr("Este mes")} ({tr(MONTHS[nowMonth - 1]!)}): {fmt(month.expenseCents)}</p>
         </Card>
       </div>
 
@@ -741,7 +812,10 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
           <span className="font-semibold text-[var(--dim)]">
             {s.leisureBalanceCents < 0 ? tr("por encima") : tr("te quedan")}</span>
         </div>
-        <div className="mt-3">
+        <details className="mt-3">
+          <summary className="cursor-pointer py-2 font-extrabold text-[#d97706]">
+            {tr("Cómo se calcula")}</summary>
+        <div className="mt-1">
           <ProgressBar color={s.leisureBalanceCents < 0 ? "#db2777" : "#d97706"}
             height={14}
             pct={(s.leisureBudgetCents + s.incomeXCents) > 0
@@ -753,6 +827,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
           {tr("Consumido {0} de {1} permitidos", [fmt(s.leisureSpentCents), fmt(s.leisureBudgetCents + s.incomeXCents)])}
           ({data.settings.leisurePct}{tr("% + Ingresos X")} {fmt(s.incomeXCents)})
         </p>
+        </details>
       </Card>
 
       {budgets.length > 0 && (
@@ -783,24 +858,6 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
         </Card>
       )}
 
-      {canWrite && quick.length > 0 && (
-      <Card color="#6366f1" delay={240}>
-        <SectionTitle color="#6366f1">{tr("Apuntar en dos toques")}</SectionTitle>
-        <div className="grid grid-cols-4 gap-2">
-          {quick.map((c, i) => (
-            <button key={c.id} type="button" onClick={() => onAdd(c)}
-              className="spring anim-pop flex flex-col items-center gap-1 rounded-3xl bg-[var(--surface-2)] px-1 py-3"
-              style={{ animationDelay: `${i * 50}ms` }}
-              aria-label={tr("Apuntar en {0}", [c.name])}>
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl text-xl"
-                style={{ background: `${c.color}22` }}>{c.icon}</span>
-              <span className="line-clamp-2 text-center text-[11px] font-bold leading-tight">
-                {c.name}</span>
-            </button>
-          ))}
-        </div>
-      </Card>
-      )}
       {data.goals.length > 0 && (
         <Card color="#059669" delay={300}>
           <SectionTitle color="#059669">{tr("Metas de ahorro")}</SectionTitle>
@@ -843,7 +900,10 @@ function GoalRow({ goal, fmt }: { goal: Goal; fmt: Fmt }) {
   );
 }
 
-function Meses({ data, nowMonth, fmt }: { data: Dashboard; nowMonth: number; fmt: Fmt }) {
+function Meses({ data, nowMonth, fmt, canWrite, onAdd }: {
+  data: Dashboard; nowMonth: number; fmt: Fmt; canWrite: boolean;
+  onAdd: (c: Category | null, month?: number) => void;
+}) {
   useLang();
   const [selected, setSelected] = useState(nowMonth);
   const month = data.months[selected - 1]!;
@@ -869,7 +929,7 @@ function Meses({ data, nowMonth, fmt }: { data: Dashboard; nowMonth: number; fmt
                 {m.month === nowMonth ? " ·" : ""}</p>
               <p className="mt-1 text-lg font-extrabold leading-tight">
                 {fmt(m.balanceCents)}</p>
-              <p className={`text-[11px] font-semibold ${active ? "text-white/85" : "text-[var(--dim)]"}`}>
+              <p className={`text-[13px] font-semibold ${active ? "text-white/85" : "text-[var(--dim)]"}`}>
                 ↑{fmt(m.incomeCents + m.incomeXCents)} ↓{fmt(m.expenseCents)}</p>
             </button>
           );
@@ -891,6 +951,12 @@ function Meses({ data, nowMonth, fmt }: { data: Dashboard; nowMonth: number; fmt
             </div>
           ))}
         </div>
+        {canWrite && (
+          <button type="button" onClick={() => onAdd(null, selected)}
+            className="spring mt-4 w-full rounded-[22px] py-4 text-lg font-extrabold text-white shadow-lg"
+            style={{ background: "linear-gradient(140deg,#0284c7,#6366f1)" }}>
+            {tr("+ Apuntar en {0}", [tr(MONTHS[selected - 1]!)])}</button>
+        )}
         {cats.length === 0 ? (
           <p className="mt-4 text-[var(--dim)]">{tr("Sin movimientos este mes.")}</p>
         ) : (
@@ -898,13 +964,18 @@ function Meses({ data, nowMonth, fmt }: { data: Dashboard; nowMonth: number; fmt
             {cats.map(({ c, amount }, i) => (
               <li key={c.id} className="anim-rise flex items-center gap-3 py-2.5"
                 style={{ animationDelay: `${i * 35}ms` }}>
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl"
+                <button type="button" disabled={!canWrite || isArchivedCategory(c)}
+                  onClick={() => onAdd(c, selected)}
+                  aria-label={tr("Apuntar en {0}", [c.name])}
+                  className="spring flex min-w-0 flex-1 items-center gap-3 text-left">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg"
                   style={{ background: `${c.color}22` }}>{c.icon}</span>
                 <div className="min-w-0 flex-1">
                   <p className={`line-clamp-2 break-words font-bold ${isArchivedCategory(c) ? "opacity-60" : ""}`}>
                     {c.name}{isArchivedCategory(c) ? tr(" · archivada") : ""}</p>
-                  <p className="text-xs text-[var(--dim)]">{trGroup(c.group)} · {tr(KIND_LABEL[c.kind])}</p>
+                  <p className="text-sm text-[var(--dim)]">{trGroup(c.group)} · {tr(KIND_LABEL[c.kind])}</p>
                 </div>
+                </button>
                 {(() => { const d = categoryAmountDisplay(c.kind, amount); return (
                 <span className="font-extrabold" style={{ color: d.color }}>
                   {d.sign}{fmt(d.absCents)}</span>); })()}
@@ -932,6 +1003,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
   const [editing, setEditing] = useState<Category | null>(null);
   const [creating, setCreating] = useState(false);
   const [assigning, setAssigning] = useState<Category | null>(null);
+  const [search, setSearch] = useState("");
   // Servidor 1.0.1: archivadas dentro de categories con archived.
   // deletedCategories/deleted solo tolerancia de un servidor viejo.
   const deletedCats = [...new Map([
@@ -940,30 +1012,41 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
   ].map((c) => [c.id, c])).values()];
   const groups = useMemo(() => {
     const map = new Map<string, Category[]>();
-    for (const c of data.categories.filter((x) => !isArchivedCategory(x))) {
+    const found = search.trim()
+      ? searchCategories(data.categories, search)
+      : data.categories;
+    for (const c of found.filter((x) => !isArchivedCategory(x))) {
       const list = map.get(c.group) ?? [];
       list.push(c); map.set(c.group, list);
     }
     return [...map.entries()];
-  }, [data.categories]);
+  }, [data.categories, search]);
   return (
     <>
-      {canWrite && (
-      <button type="button" onClick={() => setCreating(true)}
-        className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white shadow-lg"
-        style={{ background: "linear-gradient(140deg,#db2777,#7c3aed)" }}>
-        
-{tr("+ Nueva categoría tuya")}
-</button>
+      <div>
+        <label className="sr-only" htmlFor="categories-search">
+          {tr("Buscar categoría")}</label>
+        <input id="categories-search" value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={tr("Buscar categoría…")} className={inputCls} />
+      </div>
+      {groups.length === 0 && (
+        <Card><p className="font-semibold text-[var(--dim)]">
+          {tr("Ninguna categoría se llama así. Prueba con otra palabra o crea una en Categorías.")}</p></Card>
       )}
       {groups.map(([group, cats], gi) => {
         const color = cats[0]?.color ?? "#6366f1";
         const total = cats.reduce((s, c) => s + c.annualCents, 0);
         return (
           <Card key={group} color={color} delay={gi * 70}>
-            <SectionTitle color={color} action={
-              <span className="font-extrabold">{fmt(total)}</span>}>
-              {trGroup(group)}</SectionTitle>
+            <details open={Boolean(search.trim()) || gi < 3}>
+            <summary className="cursor-pointer list-none py-1">
+              <span className="flex items-center gap-2 text-lg font-extrabold" style={{ color }}>
+                <span className="flex-1">{trGroup(group)}</span>
+                <span className="text-sm font-bold text-[var(--dim)]">{tr("este año")}</span>
+                <span>{fmt(total)}</span><span aria-hidden>⌄</span>
+              </span>
+            </summary>
             <ul className="divide-y divide-[var(--border)]">
               {cats.map((c) => {
                 const monthAmount = c.monthsCents[nowMonth - 1] ?? 0;
@@ -976,8 +1059,11 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                         className="spring flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-xl"
                         style={{ background: `${c.color}22` }}>{c.icon}</button>
                       <div className="min-w-0 flex-1">
-                        <p className="line-clamp-2 break-words font-bold">{c.name}</p>
-                        <p className="text-xs text-[var(--dim)]">
+                        <button type="button" disabled={!canWrite}
+                          onClick={() => onAdd(c)}
+                          className="spring text-left text-[17px] font-bold leading-snug">
+                          {c.name}</button>
+                        <p className="text-sm text-[var(--dim)]">
                           {tr(MONTHS[nowMonth - 1]!)}: {fmt(monthAmount)}
                           {data.mode === "sheet"
                             ? c.sheetRow || c.inSheet ? tr(" · en tu hoja")
@@ -986,21 +1072,33 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                         </p>
                       </div>
                       {(() => { const d = categoryAmountDisplay(c.kind, c.annualCents); return (
-                      <span className="font-extrabold" style={{ color: d.color }}>
-                        {d.sign}{fmt(d.absCents)}</span>); })()}
-                      {canWrite && data.mode === "sheet" && !c.sheetRow && !c.inSheet && c.id > 0 && (
+                      <span className="text-right">
+                        <span className="block font-extrabold" style={{ color: d.color }}>
+                          {d.sign}{fmt(d.absCents)}</span>
+                        <span className="block text-xs font-bold text-[var(--dim)]">
+                          {tr("este año")}</span>
+                      </span>); })()}
+                    </div>
+                    {canWrite && (
+                    <div className="mt-2 flex flex-wrap gap-2 pl-14">
+                      <button type="button" onClick={() => onAdd(c)}
+                        className="spring rounded-full px-5 py-2.5 text-[15px] font-extrabold text-white"
+                        style={{ background: c.color }}>
+                        {tr("+ Apuntar")}</button>
+                      {data.mode === "sheet" && !c.sheetRow && !c.inSheet && c.id > 0 && (
                         <button type="button" onClick={() => setAssigning(c)}
-                          className="spring rounded-full px-3 py-1.5 text-xs font-bold text-white"
+                          className="spring rounded-full px-4 py-2.5 text-sm font-bold text-white"
                           style={{ background: "#059669" }}>
-                          
-{tr("Poner en mi hoja")}</button>
+                          {tr("Poner en mi hoja")}</button>
                       )}
-                      {canWrite && c.id > 0 && (
+                      {c.id > 0 && (
                       <button type="button" onClick={() => setEditing(c)}
-                        className="spring rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold">
-                        
-{tr("Editar")}</button>
+                        className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
+                        {tr("Nombre y color")}</button>
                       )}
+                    </div>
+                    )}
+                    <div className="hidden">
                     </div>
                     {c.budgetCents !== null && (
                       <div className="mt-2 pl-14">
@@ -1020,12 +1118,23 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                 );
               })}
             </ul>
+            </details>
           </Card>
         );
       })}
+      {canWrite && (
+      <button type="button" onClick={() => setCreating(true)}
+        className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white shadow-lg"
+        style={{ background: "linear-gradient(140deg,#db2777,#7c3aed)" }}>
+        
+{tr("+ Nueva categoría tuya")}
+</button>
+      )}
       {deletedCats.length > 0 && (
         <Card color="#6b7280">
-          <SectionTitle color="#6b7280">{tr("Categorías archivadas")}</SectionTitle>
+          <details>
+          <summary className="cursor-pointer py-2 text-lg font-extrabold text-[#6b7280]">
+            {tr("Archivadas ({0})", [deletedCats.length])}</summary>
           <p className="mb-2 text-sm font-semibold text-[var(--dim)]">
             
 {tr("Ya no se puede apuntar en ellas, pero su dinero histórico sigue contando en tus totales. Puedes recuperarlas con su presupuesto tal como estaba.")}</p>
@@ -1050,6 +1159,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
               </li>
             ))}
           </ul>
+          </details>
         </Card>
       )}
       {assigning && (
@@ -1219,8 +1329,9 @@ function SheetShell({ title, color, onClose, children }: {
 const inputCls = "w-full rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-lg font-semibold outline-none focus:border-[#6366f1]";
 const labelCls = "mb-1.5 block text-sm font-bold text-[var(--dim)]";
 
-function AddEntrySheet({ data, initial, entry, onClose, onDone }: {
+function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: {
   data: Dashboard; initial: Category | null; entry?: Entry | null;
+  initialMonth?: number;
   onClose: () => void; onDone: (msg: string) => void;
 }) {
   useLang();
@@ -1228,7 +1339,12 @@ function AddEntrySheet({ data, initial, entry, onClose, onDone }: {
   const [category, setCategory] = useState<Category | null>(initial);
   const [amount, setAmount] = useState(editing
     ? String(editing.amountCents / 100).replace(".", ",") : "");
-  const [date, setDate] = useState(editing?.date ?? todayKey());
+  const [date, setDate] = useState(editing?.date ?? (initialMonth
+    ? `${data.year}-${String(initialMonth).padStart(2, "0")}-${
+        initialMonth === new Date().getMonth() + 1
+          && data.year === new Date().getFullYear()
+          ? String(new Date().getDate()).padStart(2, "0") : "15"}`
+    : todayKey()));
   const [note, setNote] = useState(editing?.note ?? "");
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -1322,7 +1438,7 @@ function AddEntrySheet({ data, initial, entry, onClose, onDone }: {
                   <button key={c.id} type="button" onClick={() => setCategory(c)}
                     className="spring flex flex-col items-center gap-1 rounded-3xl bg-[var(--surface-2)] px-1 py-3">
                     <span className="text-2xl">{c.icon}</span>
-                    <span className="line-clamp-2 text-center text-[11px] font-bold leading-tight">
+                    <span className="line-clamp-2 text-center text-[13px] font-bold leading-tight">
                       {c.name}</span>
                   </button>
                 ))}
@@ -1832,6 +1948,25 @@ function GoalManager({ goal, fmt, currency, onFlash, invalidate }: {
   );
 }
 
+function Fold({ title, color, open = false, children }: {
+  title: string; color: string; open?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card color={color}>
+      <details open={open}>
+        <summary className="cursor-pointer list-none py-1">
+          <span className="flex items-center gap-2 text-lg font-extrabold"
+            style={{ color }}>
+            <span className="flex-1">{title}</span><span aria-hidden>⌄</span>
+          </span>
+        </summary>
+        <div className="mt-3">{children}</div>
+      </details>
+    </Card>
+  );
+}
+
 function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
   data: Dashboard; fmt: Fmt; onFlash: (m: string) => void;
   invalidate: () => Promise<unknown>; canWrite: boolean;
@@ -2006,8 +2141,150 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
   const sheet = data.sheet;
   return (
     <>
-      <Card color="#ea580c">
-        <SectionTitle color="#ea580c">{tr("A tu gusto")}</SectionTitle>
+      <Card color="#6366f1">
+        <SectionTitle color="#6366f1">{tr("Idioma")}</SectionTitle>
+        <LanguageSelector />
+      </Card>
+      <Fold title={tr("Mi hoja de Google")} color="#059669"
+        open={data.mode !== "sheet"}>
+        {data.mode === "sheet" ? (
+          <div className="space-y-3">
+            <p className="font-semibold">
+              
+{tr("✅ Conectada")}{sheet.year ? tr(" (año {0})", [sheet.year]) : ""}{tr(". La app enseña lo que dice tu hoja y cada apunte se suma en su mes, sin tocar tus fórmulas.")}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={refreshSheet.isPending}
+                onClick={() => refreshSheet.mutate()}
+                className="spring rounded-2xl py-3 font-bold text-white disabled:opacity-50"
+                style={{ background: "#059669" }}>
+                {refreshSheet.isPending ? tr("Leyendo…") : tr("Releer mi hoja")}</button>
+              <button type="button"
+                disabled={disconnect.isPending
+                  || !(sheet.canDisconnect ?? canWrite)}
+                onClick={() => setConfirmSheet("disconnect")}
+                className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold text-[#db2777] disabled:opacity-50">
+                
+{tr("Desconectar")}</button>
+            </div>
+          </div>
+        ) : !sheet.configured ? (
+          <p className="leading-relaxed text-[var(--dim)]">
+            
+{tr("Ahora mismo funcionas")} <strong className="text-[var(--text)]">{tr("sin hoja")}</strong>{tr(": tus datos se guardan en la app y va igual de bien. Conectar tu hoja de Google todavía no está activado; cuando lo esté, podrás conectarla aquí y la app enseñará sus números tal cual.")}</p>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-sm font-extrabold text-[#059669]" role="status">
+              {(sheet.pending || sheetPendingLocal)
+                ? tr("Paso 3 de 3: escribe el código")
+                : sheetUrl.trim() ? tr("Paso 2 de 3: pega el enlace")
+                : tr("Paso 1 de 3: comparte tu hoja")}</p>
+            {!canWrite ? (
+              <p className="font-semibold">{tr("Modo «solo mirar»: conectar la hoja lo hace quien puede apuntar en este hogar.")}</p>
+            ) : (<>
+            <p className="rounded-2xl bg-[#059669]/12 p-3 font-bold">
+              {tr("Tu hoja no se rompe: no tocamos tus fórmulas y puedes desconectarla cuando quieras.")}</p>
+            <ol className="list-decimal space-y-3 pl-5 font-semibold leading-relaxed">
+              <li><strong>{tr("Comparte tu hoja")}</strong>
+                <span className="block text-sm text-[var(--dim)]">
+                  {tr("Editor hace falta para que la app pueda sumar tus apuntes en tu hoja.")}</span>
+                {tr("Abre tu hoja de Google → Compartir → añade este correo como")}
+<strong> {tr("Editor")}</strong> {tr("(desmarca «Notificar»):")}
+                <span className="mt-1 flex items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded-xl bg-[var(--surface-2)] px-3 py-2 text-sm">
+                    {sheet.serviceEmail}</code>
+                  <button type="button" className="spring shrink-0 rounded-xl px-3 py-2 font-bold text-white"
+                    style={{ background: "#059669" }}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(sheet.serviceEmail ?? "")
+                        .then(() => onFlash(tr("Correo copiado ✓")))
+                        .catch(() => onFlash(tr("No se ha podido copiar")));
+                    }}>{tr("Copiar")}</button>
+                </span></li>
+              <li><strong>{tr("Pega el enlace")}</strong><span className="block">{tr("Pega aquí el enlace de tu hoja:")}</span></li>
+            </ol>
+            <input value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)}
+              placeholder="https://docs.google.com/spreadsheets/d/…"
+              className={inputCls} aria-label={tr("Enlace de tu hoja de Google")} />
+            <button type="button" disabled={connect.isPending || !sheetUrl.trim() || !canWrite}
+              onClick={() => setConfirmSheet("connect")}
+              className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white disabled:opacity-50"
+              style={{ background: "#059669" }}>
+              {connect.isPending ? tr("Conectando…") : tr("Conectar mi hoja")}</button>
+            </>)}
+            {(sheet.pending || sheetPendingLocal) && canWrite && (
+              <div className="space-y-3 rounded-[22px] bg-[var(--surface-2)] p-4">
+                <p className="font-extrabold">{tr("3. Escribe el código")}</p>
+                <p className="font-semibold">
+                  {tr("El código comprueba que la hoja es tuya.")}
+                  {" "}{tr("En tu hoja ha aparecido una pestaña nueva, «_conexion_app», con un código. Escríbelo aquí:")}</p>
+                <div className="flex gap-2">
+                  <input value={sheetCode} maxLength={12}
+                    onChange={(e) => setSheetCode(e.target.value.toUpperCase())}
+                    placeholder={tr("CÓDIGO")} aria-label={tr("Código de conexión de tu hoja")}
+                    className={`${inputCls} text-center !text-2xl font-extrabold tracking-[0.3em]`} />
+                  <button type="button" disabled={verify.isPending || sheetCode.trim().length < 4 || !canWrite}
+                    onClick={() => verify.mutate()}
+                    className="spring shrink-0 rounded-2xl px-5 font-extrabold text-white disabled:opacity-50"
+                    style={{ background: "#6366f1" }}>{tr("Vale")}</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {confirmSheet && (
+          <div role="alert" className="anim-rise mt-3 rounded-[22px] bg-[#d97706]/14 p-4">
+            <p className="text-sm font-semibold">
+              {confirmSheet === "connect"
+                ? connectSheetWarning102({
+                    otherHouseholdName: sheetOtherHouseholdName(sheet),
+                    pendingCancelled: sheet.pending })
+                : disconnectSheetWarning102({
+                    pendingCancelled: sheet.pending })}</p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button type="button"
+                disabled={connect.isPending || disconnect.isPending}
+                onClick={() => {
+                  if (confirmSheet === "connect") connect.mutate();
+                  else disconnect.mutate();
+                  setConfirmSheet(null);
+                }}
+                className="spring rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
+                style={{ background: "#059669" }}>
+                
+{tr("Sí,")} {confirmSheet === "connect" ? tr("conectar") : tr("desconectar")}</button>
+              <button type="button" onClick={() => setConfirmSheet(null)}
+                className="spring rounded-2xl bg-[var(--surface)] py-3 font-bold">
+                
+{tr("Mejor no")}</button>
+            </div>
+          </div>
+        )}
+        {data.mode === "sheet" && entryCanWrite && data.sheetError?.code === "sheet_year_missing" && (
+          <div className="mt-4 rounded-[22px] bg-[var(--surface-2)] p-4">
+            <p className="font-bold">{tr("🎉 Año nuevo")}</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+              {missingYear !== null
+                ? tr("Falta la pestaña {0} en tu hoja.", [missingYear])
+                : tr("Cuando llegue {0}, crea su pestaña aquí para seguir apuntando en el año nuevo.", [nextYear])}</p>
+            <button type="button" disabled={createYearTab.isPending}
+              onClick={() => createYearTab.mutate(missingYear ?? nextYear)}
+              className="spring mt-3 w-full rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
+              style={{ background: "#059669" }}>
+              {createYearTab.isPending ? tr("Creando…")
+                : tr("Crear pestaña {0}", [missingYear ?? nextYear])}</button>
+          </div>
+        )}
+        {sheetMsg && <p role="status" className="mt-3 rounded-2xl bg-[var(--surface-2)] p-3 font-semibold">{sheetMsg}</p>}
+
+        {data.sheetInterpretation && (
+          <div className="mt-4">
+            <SheetInterpretationCard data={data} canWrite={canWrite}
+              onFlash={onFlash} invalidate={invalidate}
+              onAjustes={() => {}} />
+          </div>
+        )}
+      </Fold>
+      <Fold title={tr("A mi gusto")} color="#ea580c">
         {!canWrite && (
           <p className="mb-3 rounded-2xl bg-[#0284c7]/12 p-3 text-sm font-semibold">
             
@@ -2101,7 +2378,6 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
               ))}
             </div>
           </div>
-          <LanguageSelector />
           <div>
             <span className={labelCls}>{tr("Secciones visibles")}</span>
             <div className="flex flex-wrap gap-2">
@@ -2126,131 +2402,9 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
 {tr("Ajustes siempre se queda, para poder volver a encender el resto. Esto es solo para ti, no cambia lo que ve el resto del hogar.")}</p>
           </div>
         </div>
-      </Card>
 
-      <Card color="#059669" delay={80}>
-        <SectionTitle color="#059669">{tr("Tu Google Sheet")}</SectionTitle>
-        {data.mode === "sheet" ? (
-          <div className="space-y-3">
-            <p className="font-semibold">
-              
-{tr("✅ Conectada")}{sheet.year ? tr(" (año {0})", [sheet.year]) : ""}{tr(". La app enseña lo que dice tu hoja y cada apunte se suma en su mes, sin tocar tus fórmulas.")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={refreshSheet.isPending}
-                onClick={() => refreshSheet.mutate()}
-                className="spring rounded-2xl py-3 font-bold text-white disabled:opacity-50"
-                style={{ background: "#059669" }}>
-                {refreshSheet.isPending ? tr("Leyendo…") : tr("Releer mi hoja")}</button>
-              <button type="button"
-                disabled={disconnect.isPending
-                  || !(sheet.canDisconnect ?? canWrite)}
-                onClick={() => setConfirmSheet("disconnect")}
-                className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold text-[#db2777] disabled:opacity-50">
-                
-{tr("Desconectar")}</button>
-            </div>
-          </div>
-        ) : !sheet.configured ? (
-          <p className="leading-relaxed text-[var(--dim)]">
-            
-{tr("Ahora mismo funcionas")} <strong className="text-[var(--text)]">{tr("sin hoja")}</strong>{tr(": tus datos se guardan en la app y va igual de bien. Conectar tu hoja de Google todavía no está activado; cuando lo esté, podrás conectarla aquí y la app enseñará sus números tal cual.")}</p>
-        ) : (
-          <div className="space-y-4">
-            {!canWrite ? (
-              <p className="font-semibold">{tr("Modo «solo mirar»: conectar la hoja lo hace quien puede apuntar en este hogar.")}</p>
-            ) : (<>
-            <ol className="list-decimal space-y-2 pl-5 font-semibold leading-relaxed">
-              <li>{tr("Abre tu hoja de Google → Compartir → añade este correo como")}
-<strong> {tr("Editor")}</strong> {tr("(desmarca «Notificar»):")}
-                <span className="mt-1 flex items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all rounded-xl bg-[var(--surface-2)] px-3 py-2 text-sm">
-                    {sheet.serviceEmail}</code>
-                  <button type="button" className="spring shrink-0 rounded-xl px-3 py-2 font-bold text-white"
-                    style={{ background: "#059669" }}
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(sheet.serviceEmail ?? "")
-                        .then(() => onFlash(tr("Correo copiado ✓")))
-                        .catch(() => onFlash(tr("No se ha podido copiar")));
-                    }}>{tr("Copiar")}</button>
-                </span></li>
-              <li>{tr("Pega aquí el enlace de tu hoja:")}</li>
-            </ol>
-            <input value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)}
-              placeholder="https://docs.google.com/spreadsheets/d/…"
-              className={inputCls} aria-label={tr("Enlace de tu hoja de Google")} />
-            <button type="button" disabled={connect.isPending || !sheetUrl.trim() || !canWrite}
-              onClick={() => setConfirmSheet("connect")}
-              className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white disabled:opacity-50"
-              style={{ background: "#059669" }}>
-              {connect.isPending ? tr("Conectando…") : tr("Conectar mi hoja")}</button>
-            </>)}
-            {(sheet.pending || sheetPendingLocal) && canWrite && (
-              <div className="space-y-3 rounded-[22px] bg-[var(--surface-2)] p-4">
-                <p className="font-semibold">
-                  
-{tr("En tu hoja ha aparecido una pestaña nueva, «_conexion_app», con un código. Escríbelo aquí:")}</p>
-                <div className="flex gap-2">
-                  <input value={sheetCode} maxLength={12}
-                    onChange={(e) => setSheetCode(e.target.value.toUpperCase())}
-                    placeholder={tr("CÓDIGO")} aria-label={tr("Código de conexión de tu hoja")}
-                    className={`${inputCls} text-center !text-2xl font-extrabold tracking-[0.3em]`} />
-                  <button type="button" disabled={verify.isPending || sheetCode.trim().length < 4 || !canWrite}
-                    onClick={() => verify.mutate()}
-                    className="spring shrink-0 rounded-2xl px-5 font-extrabold text-white disabled:opacity-50"
-                    style={{ background: "#6366f1" }}>{tr("Vale")}</button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        {confirmSheet && (
-          <div role="alert" className="anim-rise mt-3 rounded-[22px] bg-[#d97706]/14 p-4">
-            <p className="text-sm font-semibold">
-              {confirmSheet === "connect"
-                ? connectSheetWarning102({
-                    otherHouseholdName: sheetOtherHouseholdName(sheet),
-                    pendingCancelled: sheet.pending })
-                : disconnectSheetWarning102({
-                    pendingCancelled: sheet.pending })}</p>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <button type="button"
-                disabled={connect.isPending || disconnect.isPending}
-                onClick={() => {
-                  if (confirmSheet === "connect") connect.mutate();
-                  else disconnect.mutate();
-                  setConfirmSheet(null);
-                }}
-                className="spring rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
-                style={{ background: "#059669" }}>
-                
-{tr("Sí,")} {confirmSheet === "connect" ? tr("conectar") : tr("desconectar")}</button>
-              <button type="button" onClick={() => setConfirmSheet(null)}
-                className="spring rounded-2xl bg-[var(--surface)] py-3 font-bold">
-                
-{tr("Mejor no")}</button>
-            </div>
-          </div>
-        )}
-        {data.mode === "sheet" && entryCanWrite && data.sheetError?.code === "sheet_year_missing" && (
-          <div className="mt-4 rounded-[22px] bg-[var(--surface-2)] p-4">
-            <p className="font-bold">{tr("🎉 Año nuevo")}</p>
-            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-              {missingYear !== null
-                ? tr("Falta la pestaña {0} en tu hoja.", [missingYear])
-                : tr("Cuando llegue {0}, crea su pestaña aquí para seguir apuntando en el año nuevo.", [nextYear])}</p>
-            <button type="button" disabled={createYearTab.isPending}
-              onClick={() => createYearTab.mutate(missingYear ?? nextYear)}
-              className="spring mt-3 w-full rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
-              style={{ background: "#059669" }}>
-              {createYearTab.isPending ? tr("Creando…")
-                : tr("Crear pestaña {0}", [missingYear ?? nextYear])}</button>
-          </div>
-        )}
-        {sheetMsg && <p role="status" className="mt-3 rounded-2xl bg-[var(--surface-2)] p-3 font-semibold">{sheetMsg}</p>}
-      </Card>
-
-      <Card color="#0284c7" delay={160}>
-        <SectionTitle color="#0284c7">{tr("Metas de ahorro")}</SectionTitle>
+      </Fold>
+      <Fold title={tr("Metas")} color="#0284c7">
         <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
           {tr(GOALS_EXPLANATION)}</p>
         <div className="space-y-4">
@@ -2276,10 +2430,9 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             style={{ background: "#0284c7" }}>{tr("+ Nueva meta")}</button>
           </>)}
         </div>
-      </Card>
 
-      <Card color="#7c3aed" delay={240}>
-        <SectionTitle color="#7c3aed">{tr("Tus datos")}</SectionTitle>
+      </Fold>
+      <Fold title={tr("Copia de seguridad")} color="#7c3aed">
         {canExportBackup(canWrite) ? (<>
         <button type="button" disabled={exportData.isPending}
           onClick={() => exportData.mutate()}
@@ -2341,8 +2494,8 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
         <p className="mt-3 text-center text-xs text-[var(--dim)]">
           
 {tr("MoneyFlow v")}{APP_VERSION}  {tr("· app y web al unísono · todo gratis")}</p>
-      </Card>
 
+      </Fold>
       <AccountSection onFlash={onFlash} />
     </>
   );

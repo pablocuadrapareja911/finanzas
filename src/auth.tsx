@@ -640,9 +640,10 @@ const sha256Hex = async (text: string): Promise<string> => {
     .map((b) => b.toString(16).padStart(2, "0")).join("");
 };
 
-function GoogleLoginButton({ inviteCode, onError, onInfo }: {
+function GoogleLoginButton({ inviteCode, onError, onInfo, showInviteNote = false }: {
   inviteCode: string;
   onError: (msg: string) => void; onInfo: (msg: string) => void;
+  showInviteNote?: boolean;
 }) {
   useLang();
   const { googleLogin, googleLoginForApp, exchangeGoogleAppCode } = useAuth();
@@ -832,13 +833,8 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
   };
 
   return (
-    <div className="mt-4">
-      <div className="mb-3 flex items-center gap-3 text-xs font-bold text-[var(--dim)]">
-        <span className="h-px flex-1 bg-[var(--border)]" />
-        
-{tr("o entra con Google")}
-<span className="h-px flex-1 bg-[var(--border)]" />
-      </div>
+    <div>
+      {/* Google va primero; el formulario de correo queda debajo. */}
       {appRequest && (
         <p role="status" className="mb-3 rounded-2xl bg-[#30d158]/16 px-4 py-3 text-center text-sm font-semibold">
           
@@ -849,7 +845,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
         <button type="button" disabled={busy}
           onClick={() => void startNative()}
           aria-label={tr("Entrar con Google")}
-          className="spring mx-auto flex w-full max-w-[400px] items-center justify-center gap-3 rounded-full border border-[var(--border)] bg-white px-4 py-3 text-base font-semibold text-[#1f1f1f] shadow-sm disabled:opacity-50">
+          className="spring mx-auto flex min-h-14 w-full max-w-[400px] items-center justify-center gap-3 rounded-full border border-[var(--border)] bg-white px-4 py-3.5 text-base font-semibold text-[#1f1f1f] shadow-sm disabled:opacity-50">
           <span aria-hidden="true" className="text-xl font-bold">
             <span className="text-[#4285f4]">G</span>
           </span>
@@ -894,9 +890,16 @@ function GoogleLoginButton({ inviteCode, onError, onInfo }: {
 </button>
         </div>
       )}
-      <p className="mt-2 text-center text-xs font-semibold text-[var(--dim)]">
-        
-{tr("Si te han invitado, escribe antes el código de invitación: entrarás en el hogar de quien te invitó.")}</p>
+      {showInviteNote && (
+        <p className="mt-2 text-center text-sm font-semibold text-[var(--dim)]">
+          {tr("Si te han invitado, pon primero tu código en «¿Te han invitado?» de abajo: entrarás en el hogar de quien te invitó.")}
+        </p>
+      )}
+      <div className="mt-5 flex items-center gap-3 text-sm font-bold text-[var(--dim)]">
+        <span className="h-px flex-1 bg-[var(--border)]" />
+        {tr("o con tu correo")}
+        <span className="h-px flex-1 bg-[var(--border)]" />
+      </div>
     </div>
   );
 }
@@ -914,7 +917,6 @@ export function AuthScreen() {
   const [password, setPassword] = useState("");
   const [password2, setPassword2] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [photo, setPhoto] = useState<PhotoPick | null>(null);
   const [code, setCode] = useState(resetFromUrl);
   const [totpCode, setTotpCode] = useState("");
   const [needsTotp, setNeedsTotp] = useState(false);
@@ -972,7 +974,7 @@ export function AuthScreen() {
         if (!name.trim()) throw new Error(tr("Pon tu nombre, por favor."));
         if (password.length < 8) throw new Error(tr("La contraseña necesita al menos 8 caracteres."));
         if (password !== password2) throw new Error(tr("Las dos contraseñas no coinciden."));
-        const reg = await register(name, cleanEmail, password, photo, inviteCode);
+        const reg = await register(name, cleanEmail, password, null, inviteCode);
         if (reg.needsEmailVerification) {
           setMode("verifyEmail");
           setCode("");
@@ -987,15 +989,6 @@ export function AuthScreen() {
         setPassword("");
         setPassword2("");
         await completeAuth(res);
-        if (photo) {
-          try {
-            await callAction<unknown>("updateProfile", {
-              name: name.trim(),
-              avatarImageBase64: photo.base64,
-              avatarMimeType: photo.mimeType,
-            });
-          } catch { /* la cuenta ya está creada: la foto puede subirla luego */ }
-        }
       } else if (mode === "forgot") {
         const res = await callAction<unknown>("requestPasswordReset", { email: cleanEmail });
         setMode("reset");
@@ -1042,7 +1035,7 @@ export function AuthScreen() {
 
   const titles: Record<AuthMode, { title: string; sub: string; button: string }> = {
     login: { title: tr("Hola otra vez"), sub: tr("Entra para ver tu dinero de un vistazo."), button: tr("Entrar") },
-    register: { title: tr("Crea tu cuenta"), sub: tr("Tu nombre, tu correo y una contraseña. Si te han invitado, pon el código: entrarás en el hogar de quien te invitó."), button: tr("Crear cuenta") },
+    register: { title: tr("Crea tu cuenta"), sub: tr("Crea tu cuenta en un momento: tu nombre, tu correo y una contraseña."), button: tr("Crear cuenta") },
     forgot: { title: tr("¿Has olvidado tu contraseña?"), sub: tr("Pon tu correo y te mandamos un código para cambiarla."), button: tr("Mandarme el código") },
     reset: { title: tr("Pon una contraseña nueva"), sub: tr("Escribe el código que te ha llegado por correo y tu contraseña nueva."), button: tr("Cambiar contraseña") },
     verifyEmail: { title: tr("Confirma tu correo"), sub: tr("Te hemos mandado un código de 6 números. Escríbelo aquí para entrar."), button: tr("Confirmar y entrar") },
@@ -1084,31 +1077,29 @@ export function AuthScreen() {
           <h2 className="text-xl font-extrabold tracking-tight">{t.title}</h2>
           <p className="mt-1 text-sm text-[var(--dim)]">{t.sub}</p>
 
+          {(mode === "login" || mode === "register") && (
+            <div className="mt-5">
+              <GoogleLoginButton inviteCode={inviteCode}
+                showInviteNote={mode === "register"}
+                onError={(msg) => { setInfo(""); setError(msg); }}
+                onInfo={(msg) => { setError(""); setInfo(msg); }} />
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="mt-4 rounded-2xl bg-[#ff375f]/12 px-4 py-3 text-sm font-semibold text-[#b3123f]">{error}</p>
+          )}
+          {info && (
+            <p role="status" className="mt-4 rounded-2xl bg-[#30d158]/16 px-4 py-3 text-sm font-semibold">{info}</p>
+          )}
+
           <form onSubmit={(e) => void submit(e)} className="mt-5 space-y-4" noValidate>
             {mode === "register" && (
-              <>
-                <div>
-                  <label htmlFor="auth-name" className={labelCls}>{tr("Tu nombre *")}</label>
-                  <input id="auth-name" className={inputCls} value={name} autoComplete="name"
-                    required aria-required="true"
-                    onChange={(e) => setName(e.target.value)} placeholder="Pablo" maxLength={60} />
-                </div>
-                <PhotoPicker name={name} photoUrl={null} onPick={setPhoto} label={tr("Elegir foto de perfil")} />
-                <div>
-                  <label htmlFor="auth-invite" className={labelCls}>
-                    
-{tr("Código de invitación")} <span className="font-semibold">
-                    
-{tr("(opcional, solo si te han invitado)")}</span></label>
-                  <input id="auth-invite" className={`${inputCls} uppercase`}
-                    value={inviteCode} autoComplete="off" maxLength={32}
-                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                    placeholder={tr("Déjalo vacío para crear tu propio hogar")} />
-                  <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                    
-{tr("Sin código creas tu cuenta individual con tu propio hogar, separado de los demás.")} {tr(REGISTER_INVITE_EXPLANATION)}</p>
-                </div>
-              </>
+              <div>
+                <label htmlFor="auth-name" className={labelCls}>{tr("Tu nombre *")}</label>
+                <input id="auth-name" className={inputCls} value={name} autoComplete="name"
+                  required aria-required="true"
+                  onChange={(e) => setName(e.target.value)} placeholder="Pablo" maxLength={60} />
+              </div>
             )}
             <div>
               <label htmlFor="auth-email" className={labelCls}>{tr("Correo electrónico *")}</label>
@@ -1136,7 +1127,7 @@ export function AuthScreen() {
                     value={password} onChange={(e) => setPassword(e.target.value)}
                     placeholder={mode === "login" ? tr("Tu contraseña") : tr("Al menos 8 caracteres")} />
                   <button type="button" onClick={() => setShowPassword((v) => !v)}
-                    className="spring absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-3 py-1.5 text-sm font-bold text-[var(--accent)]"
+                    className="spring absolute right-1 top-1/2 min-h-11 -translate-y-1/2 rounded-full px-4 py-2.5 text-base font-bold text-[var(--accent)]"
                     aria-label={showPassword ? tr("Ocultar contraseña") : tr("Ver contraseña")}>
                     {showPassword ? tr("Ocultar") : tr("Ver")}
                   </button>
@@ -1163,24 +1154,40 @@ export function AuthScreen() {
               </div>
             )}
 
-            {error && (
-              <p role="alert" className="rounded-2xl bg-[#ff375f]/12 px-4 py-3 text-sm font-semibold text-[#b3123f]">{error}</p>
-            )}
-            {info && (
-              <p role="status" className="rounded-2xl bg-[#30d158]/16 px-4 py-3 text-sm font-semibold">{info}</p>
+            {mode === "register" && (
+              <>
+                {/* Nunca obligatorio: plegado, y abierto solo si ya
+                    hay un código guardado de una invitación. */}
+                <details open={Boolean(joinPending)}
+                  className="group rounded-2xl bg-[var(--surface-2)] px-4">
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 py-3.5 text-base font-bold [&::-webkit-details-marker]:hidden">
+                    {tr("¿Te han invitado? Pon tu código (opcional)")}
+                    <span aria-hidden className="shrink-0 text-lg transition-transform group-open:rotate-180">▾</span>
+                  </summary>
+                  <div className="pb-4">
+                    <label htmlFor="auth-invite" className={labelCls}>
+                      {tr("Código de invitación")} <span className="font-semibold">
+                      {tr("(opcional, solo si te han invitado)")}</span></label>
+                    <input id="auth-invite" className={`${inputCls} bg-[var(--surface)] uppercase`}
+                      value={inviteCode} autoComplete="off" maxLength={32}
+                      onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                      placeholder={tr("Déjalo vacío para crear tu propio hogar")} />
+                    <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
+                      {tr("Sin código creas tu cuenta individual con tu propio hogar, separado de los demás.")} {tr(REGISTER_INVITE_EXPLANATION)}</p>
+                  </div>
+                </details>
+                <p className="text-sm font-semibold text-[var(--dim)]">
+                  {tr("Tu foto no hace falta ahora: puedes ponerla luego en Ajustes, cuando ya estés dentro.")}
+                </p>
+              </>
             )}
 
             <button type="submit" disabled={busy}
-              className="spring w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35 disabled:opacity-50"
+              className="spring min-h-14 w-full rounded-2xl bg-[var(--accent)] py-4 text-base font-bold text-white shadow-lg shadow-[#0a84ff]/35 disabled:opacity-50"
               aria-label={t.button}>
               {busy ? tr("Un momento… (puede tardar en abrir la primera vez)") : t.button}
             </button>
           </form>
-          {(mode === "login" || mode === "register") && (
-            <GoogleLoginButton inviteCode={inviteCode}
-              onError={(msg) => { setInfo(""); setError(msg); }}
-              onInfo={(msg) => { setError(""); setInfo(msg); }} />
-          )}
 
           {mode === "verifyEmail" && (
             <button type="button" disabled={resending}
@@ -1200,20 +1207,20 @@ export function AuthScreen() {
                   setResending(false);
                 }
               }}
-              className="spring mt-3 w-full py-1.5 text-sm font-bold text-[var(--accent)] disabled:opacity-50">
+              className="spring mt-2 min-h-12 w-full py-3 text-base font-bold text-[var(--accent)] disabled:opacity-50">
               {resending ? tr("Mandando…") : tr("No me llega: mandarme otro código")}
             </button>
           )}
-          <div className="mt-5 space-y-1 text-center text-sm font-semibold">
+          <div className="mt-4 text-center text-base font-semibold">
             {mode === "login" && (
               <>
                 <button type="button" onClick={() => switchMode("forgot")}
-                  className="spring block w-full py-1.5 text-[var(--accent)]">
+                  className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
                   
 {tr("He olvidado mi contraseña")}
 </button>
                 <button type="button" onClick={() => switchMode("register")}
-                  className="spring block w-full py-1.5 text-[var(--accent)]">
+                  className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
                   
 {tr("Todavía no tengo cuenta: crear una")}
 </button>
@@ -1221,14 +1228,14 @@ export function AuthScreen() {
             )}
             {mode !== "login" && (
               <button type="button" onClick={() => switchMode("login")}
-                className="spring block w-full py-1.5 text-[var(--accent)]">
+                className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
                 
 {tr("Ya tengo cuenta: entrar")}
 </button>
             )}
             {mode === "forgot" && (
               <button type="button" onClick={() => switchMode("reset")}
-                className="spring block w-full py-1.5 text-[var(--accent)]">
+                className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
                 
 {tr("Ya tengo el código")}
 </button>
@@ -1866,11 +1873,341 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   };
 
   const cardCls = "rounded-[28px] bg-[var(--surface)] p-5 shadow-sm";
+  const summaryCls = "flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-[28px] bg-[var(--surface)] px-5 py-4 text-lg font-extrabold tracking-tight shadow-sm [&::-webkit-details-marker]:hidden";
+  const chevron = (
+    <span aria-hidden className="shrink-0 text-xl transition-transform group-open:rotate-180">▾</span>
+  );
   const msgCls = "mt-3 rounded-2xl bg-[#30d158]/16 px-4 py-3 text-sm font-semibold";
   const errCls = "mt-3 rounded-2xl bg-[#ff375f]/12 px-4 py-3 text-sm font-semibold text-[#b3123f]";
 
   return (
     <div className="anim-tab space-y-4">
+      <details open className="group">
+        <summary className={summaryCls}>
+          {tr("Hogar y personas")}
+          {chevron}
+        </summary>
+        <div className="mt-3 space-y-4">
+      <section aria-label={tr("Tus hogares")} className={cardCls}>
+        <h2 className="text-lg font-extrabold tracking-tight">{tr("Tus hogares")}</h2>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          
+{tr("Quien esté en un hogar ve las mismas finanzas que tú en ese hogar. Puedes estar en varios y cambiar de uno a otro cuando quieras: cada hogar guarda lo suyo por separado.")}
+</p>
+
+        {householdLoading && <p role="status" className="mt-4 text-sm font-semibold text-[var(--dim)]">{tr("Cargando tus hogares…")}</p>}
+        {householdError && (
+          <div className={errCls} role="alert">
+            <p>{householdError}</p>
+            <button type="button" onClick={() => void loadHousehold()}
+              className="spring mt-2 rounded-full bg-[var(--surface)] px-4 py-2 font-bold text-[var(--text)]"
+              aria-label={tr("Reintentar cargar los hogares")}>
+              
+{tr("Reintentar")}
+</button>
+          </div>
+        )}
+
+        {households.length > 1 && (
+          <ul className="mt-4 space-y-2" aria-label={tr("Cambiar de hogar")}>
+            {households.map((h) => {
+              const active = String(h.id) === String(household?.id);
+              return (
+                <li key={String(h.id)}>
+                  <button type="button" disabled={houseBusy || active}
+                    onClick={() => h.id !== null && void switchHousehold(h.id)}
+                    className={`spring flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left font-bold ${active ? "bg-[var(--accent)] text-white" : "bg-[var(--surface-2)]"}`}
+                    aria-label={active ? tr("Hogar actual: {0}", [h.name]) : tr("Cambiar al hogar {0}", [h.name])}
+                    aria-current={active ? "true" : undefined}>
+                    <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${active ? "bg-white/25 text-white" : "bg-[var(--surface)] text-[var(--dim)]"}`}>
+                      {active ? tr("Estás aquí") : `${h.members.length} ${h.members.length === 1 ? tr("persona") : tr("personas")}`}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {household && (
+          <>
+            <p className="mt-4 text-sm font-bold">{household.name}</p>
+            <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+              
+{tr("Niveles: «puede apuntar» apunta y deshace lo suyo; «solo mirar» lo ve todo pero no apunta ni borra.")}
+{isOwner ? tr(" Como dueño, puedes cambiar el nivel de cada persona.") : ""}
+              {" "}{tr(REMEMBERED_LEVEL_EXPLANATION)}</p>
+            <ul className="mt-2 space-y-2">
+              {household.members.length === 0 && (
+                <li className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
+                  
+{tr("De momento solo estás tú.")}
+</li>
+              )}
+              {household.members.map((member) => (
+                <li key={String(member.id)} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                  <Avatar name={member.name} photoUrl={member.photoUrl} size={38} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-bold">
+                      {member.name}{member.isMe ? tr(" (tú)") : ""}
+                    </span>
+                    {member.email && <span className="block truncate text-xs text-[var(--dim)]">{member.email}</span>}
+                  </span>
+                  {(() => {
+                    const level = normalizeAccessLevel({
+                      accessLevel: member.accessLevel, level: member.level,
+                      role: member.role,
+                      canWrite: member.canWrite,
+                      isOwner: member.isOwner
+                        || (household.ownerId != null
+                          && String(household.ownerId) === String(member.id)),
+                    });
+                    const isHouseOwner = member.isOwner === true
+                      || member.role === "owner"
+                      || (household.ownerId != null
+                        && String(household.ownerId) === String(member.id));
+                    return (
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--dim)]">
+                          {isHouseOwner ? tr("Dueño · ") : ""}{accessLevelLabel(level)}
+                        </span>
+                        {isOwner && !member.isMe && !isHouseOwner && (
+                          <span className="flex gap-1">
+                            {(["write", "read"] as AccessLevel[]).map((lv) => (
+                              <button key={lv} type="button"
+                                disabled={accessBusyId === String(member.id) || level === lv}
+                                onClick={() => void changeMemberAccess(member, lv)}
+                                aria-pressed={level === lv}
+                                aria-label={tr("Poner a {0} en «{1}»", [member.name, accessLevelLabel(lv).toLowerCase()])}
+                                className="spring rounded-full px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
+                                style={level === lv
+                                  ? { background: "#6366f1", color: "#fff" }
+                                  : { background: "var(--surface)", color: "var(--dim)" }}>
+                                {accessLevelLabel(lv)}</button>
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })()}
+                  {isOwner && !member.isMe && (
+                    <button type="button" onClick={() => setConfirmRemove(member)}
+                      className="spring shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[#d61c4e]"
+                      aria-label={tr("Echar a {0} del hogar", [member.name])}>
+                      {tr("Echar")}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {confirmRemove && (
+              <div className="anim-rise mt-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
+                <p className="text-sm font-semibold">
+                  
+{tr("¿Echar a")} {confirmRemove.name}  {tr("de «")}{household.name}{tr("»? Dejará de ver estas finanzas y el código de invitación cambiará solos, así que no podrá volver con lo que conoce. Eso sí: los archivos que ya se hubiera descargado no se pueden des-ver.")}
+</p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" disabled={removeBusy} onClick={() => void removeMember()}
+                    className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
+                    aria-label={tr("Sí, echar a {0}", [confirmRemove.name])}>
+                    {removeBusy ? tr("Echando…") : tr("Sí, echar")}
+                  </button>
+                  <button type="button" onClick={() => setConfirmRemove(null)}
+                    className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
+                    
+{tr("Mejor no")}
+</button>
+                </div>
+              </div>
+            )}
+            {isOwner && (
+              <div className="mt-4 flex gap-2">
+                <div className="min-w-0 flex-1">
+                  <label htmlFor="rename-household" className="sr-only">{tr("Nombre del hogar")}</label>
+                  <input id="rename-household" className={inputCls} value={renameName} maxLength={60}
+                    onChange={(e) => setRenameName(e.target.value)} placeholder={tr("Nombre del hogar")} />
+                </div>
+                <button type="button" disabled={houseBusy} onClick={() => void renameHousehold()}
+                  className="spring shrink-0 rounded-2xl bg-[var(--surface-2)] px-5 font-bold disabled:opacity-50"
+                  aria-label={tr("Guardar el nombre del hogar")}>
+                  
+{tr("Renombrar")}
+</button>
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <h3 className="font-extrabold">{tr("Crear otro hogar")}</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            
+{tr("Por ejemplo, uno para ti y otro compartido. No se mezcla nada entre hogares.")}
+</p>
+          <div className="mt-3 flex gap-2">
+            <div className="min-w-0 flex-1">
+              <label htmlFor="new-household" className="sr-only">{tr("Nombre del hogar nuevo")}</label>
+              <input id="new-household" className={inputCls} value={newHouseholdName} maxLength={60}
+                onChange={(e) => setNewHouseholdName(e.target.value)} placeholder={tr("Nombre del hogar nuevo")} />
+            </div>
+            <button type="button" disabled={houseBusy} onClick={() => void createHousehold()}
+              className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
+              aria-label={tr("Crear hogar nuevo")}>
+              
+{tr("Crear")}
+</button>
+          </div>
+        </div>
+
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <h3 className="font-extrabold">{tr("Invitar a alguien a este hogar")}</h3>
+          {!isOwner ? (
+            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+              
+{tr("Solo la persona que creó el hogar puede invitar a más gente. Pídele el código si quieres que entre alguien más.")}
+</p>
+          ) : !inviteCode ? (
+            <div className="mt-3 space-y-3">
+              <span className={labelCls}>
+                
+{tr("¿Con qué nivel entrará en este hogar?")}</span>
+              <div className="grid grid-cols-2 gap-2" role="group"
+                aria-label={tr("Nivel de la invitación")}>
+                {(["editor", "viewer"] as const).map((level) => (
+                  <button key={level} type="button"
+                    aria-pressed={inviteLevel === level}
+                    onClick={() => setInviteLevel(level)}
+                    className="spring rounded-2xl py-3 font-extrabold"
+                    style={inviteLevel === level
+                      ? { background: "#6366f1", color: "#fff" }
+                      : { background: "var(--surface-2)" }}>
+                    {inviteLevelLabel(level)}</button>
+                ))}
+              </div>
+              <p className="text-sm font-semibold text-[var(--dim)]">
+                {inviteExplanation(inviteLevel)}</p>
+              <button type="button" disabled={inviteBusy} onClick={() => void createInvite(false)}
+                className="spring w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
+                aria-label={tr("Crear código de invitación")}>
+                {inviteBusy ? tr("Creando código…")
+                  : tr("Crear código «{0}» (un solo uso)", [inviteLevelLabel(inviteLevel).toLowerCase()])}
+              </button>
+            </div>
+          ) : (
+            <div className="anim-rise mt-3">
+              <p className="rounded-2xl bg-[var(--surface-2)] px-4 py-4 text-center text-2xl font-black tracking-[0.2em]"
+                aria-label={tr("Código de invitación {0}", [inviteCode])}>
+                {inviteCode}
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button type="button"
+                  onClick={() => void copyText(inviteCode).then((ok) => onFlash(ok ? tr("Código copiado") : tr("No se ha podido copiar")))}
+                  className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold"
+                  aria-label={tr("Copiar código de invitación")}>
+                  
+{tr("Copiar código")}
+</button>
+                <button type="button" onClick={() => void shareInvite()}
+                  className="spring rounded-2xl bg-[var(--accent)] py-3 font-bold text-white"
+                  aria-label={tr("Compartir invitación")}>
+                  
+{tr("Compartir")}
+</button>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+                
+{tr("Enlace para compartir:")} <span className="break-all font-semibold">{inviteLink}</span>
+              </p>
+              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+                {inviteOneUse
+                  ? tr("Código de un solo uso en «{0}»: en cuanto alguien lo use, deja de valer. ", [inviteLevelLabel(inviteLevel).toLowerCase()])
+                  : ""}
+                {inviteExpiresAt
+                  ? tr("Caduca el {0}.", [new Date(inviteExpiresAt).toLocaleDateString(localeTag(), { day: "numeric", month: "long" })])
+                  : tr("Si caduca o ya se usó, crea uno nuevo.")}
+              </p>
+              <button type="button" disabled={inviteBusy} onClick={() => void createInvite(true)}
+                className="spring mt-2 w-full py-1 text-sm font-bold text-[var(--accent)] disabled:opacity-50"
+                aria-label={tr("Crear un código de invitación nuevo")}>
+                
+{tr("Crear un código nuevo (el de ahora dejará de valer)")}
+</button>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <h3 className="font-extrabold">{tr("Unirse a otro hogar")}</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            
+{tr("Si te han pasado un código, escríbelo aquí. Pasarás a ver las finanzas de ese hogar, con el nivel que te hayan dado, y tu hogar de antes seguirá en la lista de arriba. El código es de un solo uso.")}
+</p>
+          <div className="mt-3 flex gap-2">
+            <label htmlFor="join-code" className="sr-only">
+              
+{tr("Código de invitación (obligatorio)")}</label>
+            <input id="join-code" className={`${inputCls} uppercase`} value={joinCode}
+              required aria-required="true"
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              placeholder={tr("CÓDIGO")} autoComplete="off" maxLength={32} />
+            <button type="button" disabled={joinBusy} onClick={() => void joinHousehold()}
+              className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
+              aria-label={tr("Unirse al hogar con el código")}>
+              {joinBusy ? "…" : tr("Unirme")}
+            </button>
+          </div>
+        </div>
+
+        {houseMsg && <p role="status" className={msgCls}>{houseMsg}</p>}
+        {houseError && <p role="alert" className={errCls}>{houseError}</p>}
+
+        {household && household.members.length > 1 && (
+          <div className="mt-5 border-t border-[var(--border)] pt-4">
+            {!confirmLeave ? (
+              <button type="button" onClick={() => setConfirmLeave(true)}
+                className="spring w-full py-1 text-sm font-bold text-[#d61c4e]"
+                aria-label={tr("Salir de este hogar")}>
+                
+{tr("Salir de este hogar")}
+</button>
+            ) : (
+              <div className="anim-rise rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
+                <p className="text-sm font-semibold">
+                  {isOwner
+                    ? leaveOwnerWarning({
+                        householdName: household.name,
+                        heir: heirCandidate(
+                          household.members, household.ownerId) })
+                    : tr("Si sales, dejarás de ver las finanzas de este hogar. Las finanzas se quedan con el hogar.")}
+                  {" "}{tr("Si tienes otro hogar, volverás a él; si no, te creamos uno nuevo solo para ti.")} {tr(REMEMBERED_LEVEL_EXPLANATION)}
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" disabled={leaveBusy} onClick={() => void leaveHousehold()}
+                    className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
+                    aria-label={tr("Sí, salir del hogar")}>
+                    {leaveBusy ? tr("Saliendo…") : tr("Sí, salir")}
+                  </button>
+                  <button type="button" onClick={() => setConfirmLeave(false)}
+                    className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
+                    
+{tr("Mejor no")}
+</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+        </div>
+      </details>
+
+      <details className="group">
+        <summary className={summaryCls}>
+          {tr("Cuenta y seguridad")}
+          {chevron}
+        </summary>
+        <div className="mt-3 space-y-4">
       <section aria-label={tr("Tu perfil")} className={cardCls}>
         <h2 className="text-lg font-extrabold tracking-tight">{tr("Tu cuenta")}</h2>
         <div className="mt-4">
@@ -2261,318 +2598,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           )}
         </div>
       </section>
-
-      <section aria-label={tr("Tus hogares")} className={cardCls}>
-        <h2 className="text-lg font-extrabold tracking-tight">{tr("Tus hogares")}</h2>
-        <p className="mt-1 text-sm text-[var(--dim)]">
-          
-{tr("Quien esté en un hogar ve las mismas finanzas que tú en ese hogar. Puedes estar en varios y cambiar de uno a otro cuando quieras: cada hogar guarda lo suyo por separado.")}
-</p>
-
-        {householdLoading && <p role="status" className="mt-4 text-sm font-semibold text-[var(--dim)]">{tr("Cargando tus hogares…")}</p>}
-        {householdError && (
-          <div className={errCls} role="alert">
-            <p>{householdError}</p>
-            <button type="button" onClick={() => void loadHousehold()}
-              className="spring mt-2 rounded-full bg-[var(--surface)] px-4 py-2 font-bold text-[var(--text)]"
-              aria-label={tr("Reintentar cargar los hogares")}>
-              
-{tr("Reintentar")}
-</button>
-          </div>
-        )}
-
-        {households.length > 1 && (
-          <ul className="mt-4 space-y-2" aria-label={tr("Cambiar de hogar")}>
-            {households.map((h) => {
-              const active = String(h.id) === String(household?.id);
-              return (
-                <li key={String(h.id)}>
-                  <button type="button" disabled={houseBusy || active}
-                    onClick={() => h.id !== null && void switchHousehold(h.id)}
-                    className={`spring flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left font-bold ${active ? "bg-[var(--accent)] text-white" : "bg-[var(--surface-2)]"}`}
-                    aria-label={active ? tr("Hogar actual: {0}", [h.name]) : tr("Cambiar al hogar {0}", [h.name])}
-                    aria-current={active ? "true" : undefined}>
-                    <span className="min-w-0 flex-1 truncate">{h.name}</span>
-                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${active ? "bg-white/25 text-white" : "bg-[var(--surface)] text-[var(--dim)]"}`}>
-                      {active ? tr("Estás aquí") : `${h.members.length} ${h.members.length === 1 ? tr("persona") : tr("personas")}`}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        {household && (
-          <>
-            <p className="mt-4 text-sm font-bold">{household.name}</p>
-            <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-              
-{tr("Niveles: «puede apuntar» apunta y deshace lo suyo; «solo mirar» lo ve todo pero no apunta ni borra.")}
-{isOwner ? tr(" Como dueño, puedes cambiar el nivel de cada persona.") : ""}
-              {" "}{tr(REMEMBERED_LEVEL_EXPLANATION)}</p>
-            <ul className="mt-2 space-y-2">
-              {household.members.length === 0 && (
-                <li className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
-                  
-{tr("De momento solo estás tú.")}
-</li>
-              )}
-              {household.members.map((member) => (
-                <li key={String(member.id)} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                  <Avatar name={member.name} photoUrl={member.photoUrl} size={38} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-bold">
-                      {member.name}{member.isMe ? tr(" (tú)") : ""}
-                    </span>
-                    {member.email && <span className="block truncate text-xs text-[var(--dim)]">{member.email}</span>}
-                  </span>
-                  {(() => {
-                    const level = normalizeAccessLevel({
-                      accessLevel: member.accessLevel, level: member.level,
-                      role: member.role,
-                      canWrite: member.canWrite,
-                      isOwner: member.isOwner
-                        || (household.ownerId != null
-                          && String(household.ownerId) === String(member.id)),
-                    });
-                    const isHouseOwner = member.isOwner === true
-                      || member.role === "owner"
-                      || (household.ownerId != null
-                        && String(household.ownerId) === String(member.id));
-                    return (
-                      <span className="flex shrink-0 flex-col items-end gap-1">
-                        <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-bold text-[var(--dim)]">
-                          {isHouseOwner ? tr("Dueño · ") : ""}{accessLevelLabel(level)}
-                        </span>
-                        {isOwner && !member.isMe && !isHouseOwner && (
-                          <span className="flex gap-1">
-                            {(["write", "read"] as AccessLevel[]).map((lv) => (
-                              <button key={lv} type="button"
-                                disabled={accessBusyId === String(member.id) || level === lv}
-                                onClick={() => void changeMemberAccess(member, lv)}
-                                aria-pressed={level === lv}
-                                aria-label={tr("Poner a {0} en «{1}»", [member.name, accessLevelLabel(lv).toLowerCase()])}
-                                className="spring rounded-full px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
-                                style={level === lv
-                                  ? { background: "#6366f1", color: "#fff" }
-                                  : { background: "var(--surface)", color: "var(--dim)" }}>
-                                {accessLevelLabel(lv)}</button>
-                            ))}
-                          </span>
-                        )}
-                      </span>
-                    );
-                  })()}
-                  {isOwner && !member.isMe && (
-                    <button type="button" onClick={() => setConfirmRemove(member)}
-                      className="spring shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[#d61c4e]"
-                      aria-label={tr("Echar a {0} del hogar", [member.name])}>
-                      {tr("Echar")}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {confirmRemove && (
-              <div className="anim-rise mt-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
-                <p className="text-sm font-semibold">
-                  
-{tr("¿Echar a")} {confirmRemove.name}  {tr("de «")}{household.name}{tr("»? Dejará de ver estas finanzas y el código de invitación cambiará solos, así que no podrá volver con lo que conoce. Eso sí: los archivos que ya se hubiera descargado no se pueden des-ver.")}
-</p>
-                <div className="mt-3 flex gap-2">
-                  <button type="button" disabled={removeBusy} onClick={() => void removeMember()}
-                    className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
-                    aria-label={tr("Sí, echar a {0}", [confirmRemove.name])}>
-                    {removeBusy ? tr("Echando…") : tr("Sí, echar")}
-                  </button>
-                  <button type="button" onClick={() => setConfirmRemove(null)}
-                    className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                    
-{tr("Mejor no")}
-</button>
-                </div>
-              </div>
-            )}
-            {isOwner && (
-              <div className="mt-4 flex gap-2">
-                <div className="min-w-0 flex-1">
-                  <label htmlFor="rename-household" className="sr-only">{tr("Nombre del hogar")}</label>
-                  <input id="rename-household" className={inputCls} value={renameName} maxLength={60}
-                    onChange={(e) => setRenameName(e.target.value)} placeholder={tr("Nombre del hogar")} />
-                </div>
-                <button type="button" disabled={houseBusy} onClick={() => void renameHousehold()}
-                  className="spring shrink-0 rounded-2xl bg-[var(--surface-2)] px-5 font-bold disabled:opacity-50"
-                  aria-label={tr("Guardar el nombre del hogar")}>
-                  
-{tr("Renombrar")}
-</button>
-              </div>
-            )}
-          </>
-        )}
-
-        <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">{tr("Crear otro hogar")}</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            
-{tr("Por ejemplo, uno para ti y otro compartido. No se mezcla nada entre hogares.")}
-</p>
-          <div className="mt-3 flex gap-2">
-            <div className="min-w-0 flex-1">
-              <label htmlFor="new-household" className="sr-only">{tr("Nombre del hogar nuevo")}</label>
-              <input id="new-household" className={inputCls} value={newHouseholdName} maxLength={60}
-                onChange={(e) => setNewHouseholdName(e.target.value)} placeholder={tr("Nombre del hogar nuevo")} />
-            </div>
-            <button type="button" disabled={houseBusy} onClick={() => void createHousehold()}
-              className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
-              aria-label={tr("Crear hogar nuevo")}>
-              
-{tr("Crear")}
-</button>
-          </div>
         </div>
-
-        <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">{tr("Invitar a alguien a este hogar")}</h3>
-          {!isOwner ? (
-            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-              
-{tr("Solo la persona que creó el hogar puede invitar a más gente. Pídele el código si quieres que entre alguien más.")}
-</p>
-          ) : !inviteCode ? (
-            <div className="mt-3 space-y-3">
-              <span className={labelCls}>
-                
-{tr("¿Con qué nivel entrará en este hogar?")}</span>
-              <div className="grid grid-cols-2 gap-2" role="group"
-                aria-label={tr("Nivel de la invitación")}>
-                {(["editor", "viewer"] as const).map((level) => (
-                  <button key={level} type="button"
-                    aria-pressed={inviteLevel === level}
-                    onClick={() => setInviteLevel(level)}
-                    className="spring rounded-2xl py-3 font-extrabold"
-                    style={inviteLevel === level
-                      ? { background: "#6366f1", color: "#fff" }
-                      : { background: "var(--surface-2)" }}>
-                    {inviteLevelLabel(level)}</button>
-                ))}
-              </div>
-              <p className="text-sm font-semibold text-[var(--dim)]">
-                {inviteExplanation(inviteLevel)}</p>
-              <button type="button" disabled={inviteBusy} onClick={() => void createInvite(false)}
-                className="spring w-full rounded-2xl bg-[#101018] py-3.5 font-bold text-white disabled:opacity-50"
-                aria-label={tr("Crear código de invitación")}>
-                {inviteBusy ? tr("Creando código…")
-                  : tr("Crear código «{0}» (un solo uso)", [inviteLevelLabel(inviteLevel).toLowerCase()])}
-              </button>
-            </div>
-          ) : (
-            <div className="anim-rise mt-3">
-              <p className="rounded-2xl bg-[var(--surface-2)] px-4 py-4 text-center text-2xl font-black tracking-[0.2em]"
-                aria-label={tr("Código de invitación {0}", [inviteCode])}>
-                {inviteCode}
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button type="button"
-                  onClick={() => void copyText(inviteCode).then((ok) => onFlash(ok ? tr("Código copiado") : tr("No se ha podido copiar")))}
-                  className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold"
-                  aria-label={tr("Copiar código de invitación")}>
-                  
-{tr("Copiar código")}
-</button>
-                <button type="button" onClick={() => void shareInvite()}
-                  className="spring rounded-2xl bg-[var(--accent)] py-3 font-bold text-white"
-                  aria-label={tr("Compartir invitación")}>
-                  
-{tr("Compartir")}
-</button>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-                
-{tr("Enlace para compartir:")} <span className="break-all font-semibold">{inviteLink}</span>
-              </p>
-              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                {inviteOneUse
-                  ? tr("Código de un solo uso en «{0}»: en cuanto alguien lo use, deja de valer. ", [inviteLevelLabel(inviteLevel).toLowerCase()])
-                  : ""}
-                {inviteExpiresAt
-                  ? tr("Caduca el {0}.", [new Date(inviteExpiresAt).toLocaleDateString(localeTag(), { day: "numeric", month: "long" })])
-                  : tr("Si caduca o ya se usó, crea uno nuevo.")}
-              </p>
-              <button type="button" disabled={inviteBusy} onClick={() => void createInvite(true)}
-                className="spring mt-2 w-full py-1 text-sm font-bold text-[var(--accent)] disabled:opacity-50"
-                aria-label={tr("Crear un código de invitación nuevo")}>
-                
-{tr("Crear un código nuevo (el de ahora dejará de valer)")}
-</button>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <h3 className="font-extrabold">{tr("Unirse a otro hogar")}</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            
-{tr("Si te han pasado un código, escríbelo aquí. Pasarás a ver las finanzas de ese hogar, con el nivel que te hayan dado, y tu hogar de antes seguirá en la lista de arriba. El código es de un solo uso.")}
-</p>
-          <div className="mt-3 flex gap-2">
-            <label htmlFor="join-code" className="sr-only">
-              
-{tr("Código de invitación (obligatorio)")}</label>
-            <input id="join-code" className={`${inputCls} uppercase`} value={joinCode}
-              required aria-required="true"
-              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              placeholder={tr("CÓDIGO")} autoComplete="off" maxLength={32} />
-            <button type="button" disabled={joinBusy} onClick={() => void joinHousehold()}
-              className="spring shrink-0 rounded-2xl bg-[#101018] px-5 font-bold text-white disabled:opacity-50"
-              aria-label={tr("Unirse al hogar con el código")}>
-              {joinBusy ? "…" : tr("Unirme")}
-            </button>
-          </div>
-        </div>
-
-        {houseMsg && <p role="status" className={msgCls}>{houseMsg}</p>}
-        {houseError && <p role="alert" className={errCls}>{houseError}</p>}
-
-        {household && household.members.length > 1 && (
-          <div className="mt-5 border-t border-[var(--border)] pt-4">
-            {!confirmLeave ? (
-              <button type="button" onClick={() => setConfirmLeave(true)}
-                className="spring w-full py-1 text-sm font-bold text-[#d61c4e]"
-                aria-label={tr("Salir de este hogar")}>
-                
-{tr("Salir de este hogar")}
-</button>
-            ) : (
-              <div className="anim-rise rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
-                <p className="text-sm font-semibold">
-                  {isOwner
-                    ? leaveOwnerWarning({
-                        householdName: household.name,
-                        heir: heirCandidate(
-                          household.members, household.ownerId) })
-                    : tr("Si sales, dejarás de ver las finanzas de este hogar. Las finanzas se quedan con el hogar.")}
-                  {" "}{tr("Si tienes otro hogar, volverás a él; si no, te creamos uno nuevo solo para ti.")} {tr(REMEMBERED_LEVEL_EXPLANATION)}
-                </p>
-                <div className="mt-3 flex gap-2">
-                  <button type="button" disabled={leaveBusy} onClick={() => void leaveHousehold()}
-                    className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
-                    aria-label={tr("Sí, salir del hogar")}>
-                    {leaveBusy ? tr("Saliendo…") : tr("Sí, salir")}
-                  </button>
-                  <button type="button" onClick={() => setConfirmLeave(false)}
-                    className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
-                    
-{tr("Mejor no")}
-</button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+      </details>
 
     </div>
   );

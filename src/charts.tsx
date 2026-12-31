@@ -2,10 +2,23 @@
 // Barras que crecen con anim-bar, donut que se dibuja, todo suave.
 import { useEffect, useState } from "react";
 import type { Category, Currency, MonthData } from "./types";
-import { fmtFor, fmtShort, MONTHS_SHORT } from "./lib";
+import { fmtFor, fmtShort, MONTHS, MONTHS_SHORT } from "./lib";
 import { donutGroups, incomeExpenseBars } from "./fin101";
 import { Card, ProgressBar, SectionTitle } from "./ui";
 import { tr, trGroup, useLang } from "./i18n";
+
+/** Frase de conclusión de cada gráfica, calculada de sus datos. */
+function Conclusion({ color, children }: { color: string; children: string }) {
+  return (
+    <p className="mt-3 rounded-2xl px-4 py-3 text-sm font-semibold leading-relaxed"
+      style={{ background: `${color}1a` }}>
+      {children}
+    </p>
+  );
+}
+
+const monthName = (month: number, i: number): string =>
+  tr(MONTHS[month - 1] ?? MONTHS_SHORT[i]!);
 
 export function IncomeVsExpense({ months, currency, currentMonth }: {
   months: MonthData[]; currency: Currency; currentMonth: number;
@@ -15,6 +28,28 @@ export function IncomeVsExpense({ months, currency, currentMonth }: {
   // (devoluciones) se dibuja bajo el eje, no como barra positiva.
   const { bars } = incomeExpenseBars(months);
   const fmt = fmtShort(currency);
+  // Conclusión: solo meses ya empezados (los futuros aún no cuentan).
+  const past = bars.filter((m) => m.month <= currentMonth);
+  const withData = past.filter(
+    (m) => m.incomeTotalCents !== 0 || m.expenseCents !== 0);
+  const worst = withData.reduce<typeof bars[number] | null>((acc, m) =>
+    m.expenseCents - m.incomeTotalCents
+      > (acc ? acc.expenseCents - acc.incomeTotalCents : 0) ? m : acc, null);
+  const mostSpent = withData.reduce<typeof bars[number] | null>((acc, m) =>
+    !acc || m.expenseCents > acc.expenseCents ? m : acc, null);
+  const totalIncome = withData.reduce((sum, m) => sum + m.incomeTotalCents, 0);
+  const conclusion = withData.length === 0
+    ? tr("Todavía no hay ingresos ni gastos este año para sacar una conclusión.")
+    : worst
+      ? tr("En {0} gastaste {1} más de lo que entró: es el mes que más se pasó.",
+          [monthName(worst.month, bars.indexOf(worst)),
+            fmt(worst.expenseCents - worst.incomeTotalCents)])
+      : !mostSpent || mostSpent.expenseCents <= 0
+        ? tr("Todavía no has gastado nada este año: han entrado {0}.",
+            [fmt(totalIncome)])
+        : tr("Tu mes de más gasto fue {0}, con {1}, y aun así no gastaste más de lo que entró.",
+            [monthName(mostSpent.month, bars.indexOf(mostSpent)),
+              fmt(mostSpent.expenseCents)]);
   const bar = (frac: number, color: string, delay: number, opacity: number) => {
     const h = Math.max(frac === 0 ? 0 : 2, Math.abs(frac) * 48);
     return (
@@ -43,7 +78,7 @@ export function IncomeVsExpense({ months, currency, currentMonth }: {
           <div key={m.month} className="relative flex-1"
             title={tr("{0}: ingresos {1} (trabajo {2} + X {3}), gastos {4}", [tr(MONTHS_SHORT[i]!), fmt(m.incomeTotalCents), fmt(m.incomeCents), fmt(m.incomeXCents), fmt(m.expenseCents)])}>
             <div className="absolute left-0 right-0 top-1/2 border-t border-dashed border-[var(--border)]" />
-            <div className="absolute inset-x-0 top-0" style={{ height: "calc(100% - 1.25rem)" }}>
+            <div className="absolute inset-x-0 top-0" style={{ height: "calc(100% - 1.5rem)" }}>
               <div className="absolute left-[4%] h-full w-[42%]">
                 {bar(m.incomeFrac, "#059669", i * 45, m.month === currentMonth ? 1 : 0.82)}
               </div>
@@ -51,7 +86,7 @@ export function IncomeVsExpense({ months, currency, currentMonth }: {
                 {bar(m.expenseFrac, "#db2777", i * 45 + 60, m.month === currentMonth ? 1 : 0.82)}
               </div>
             </div>
-            <span className={`absolute bottom-0 left-0 right-0 text-center text-[10px] font-bold ${m.month === currentMonth ? "text-[var(--text)]" : "text-[var(--dim)]"}`}>
+            <span className={`absolute bottom-0 left-0 right-0 text-center text-xs font-bold ${m.month === currentMonth ? "text-[var(--text)]" : "text-[var(--dim)]"}`}>
               {tr(MONTHS_SHORT[i]!)}</span>
           </div>
         ))}
@@ -59,6 +94,7 @@ export function IncomeVsExpense({ months, currency, currentMonth }: {
       <p className="mt-1 text-xs text-[var(--dim)]">
         
 {tr("Si un mes sale bajo la línea, es negativo (por ejemplo, devoluciones).")}</p>
+      <Conclusion color="#7c3aed">{conclusion}</Conclusion>
     </Card>
   );
 }
@@ -76,6 +112,17 @@ export function ExpenseDonut({ categories, currency }: {
     const id = window.requestAnimationFrame(() => setDrawn(true));
     return () => window.cancelAnimationFrame(id);
   }, []);
+  const top = items[0] ?? null;
+  const conclusion = total === 0 && negative.length === 0
+    ? tr("Cuando apuntes tu primer gasto, aquí verás en qué se te va el dinero.")
+    : total === 0
+      ? tr("Este año te han devuelto más de lo que has gastado: {0} a tu favor.",
+          [fmt(Math.abs(netTotal))])
+      : top
+        ? tr("Donde más gastas es en {0}: {1} ({2}% de tus gastos del año).",
+            [trGroup(top.name), fmt(top.total),
+              String(Math.round((top.total / total) * 100))])
+        : "";
   const R = 70, CIRC = 2 * Math.PI * R;
   let offset = 0;
   return (
@@ -142,6 +189,7 @@ export function ExpenseDonut({ categories, currency }: {
           </ul>
         </div>
       )}
+      {conclusion && <Conclusion color="#db2777">{conclusion}</Conclusion>}
     </Card>
   );
 }
@@ -154,6 +202,19 @@ export function SavingsChart({ months, currency }: {
   const fmt = fmtShort(currency);
   const cumulative: number[] = [];
   months.reduce((s, m, i) => (cumulative[i] = s + m.balanceCents), 0);
+  const accumulated = cumulative[11] ?? cumulative[cumulative.length - 1] ?? 0;
+  const best = months.reduce<{ m: MonthData; i: number } | null>((acc, m, i) =>
+    m.balanceCents > 0 && (!acc || m.balanceCents > acc.m.balanceCents)
+      ? { m, i } : acc, null);
+  const conclusion = best
+    ? tr("Tu mejor mes fue {0}: ahorraste {1}. El acumulado del año es {2}.",
+        [monthName(best.m.month, best.i), fmt(best.m.balanceCents),
+          fmt(accumulated)])
+    : months.some((m) => m.balanceCents !== 0)
+      ? tr("Todavía no has tenido un mes en positivo: el acumulado del año es {0}.",
+          [fmt(accumulated)])
+      : tr("Todavía no hay ahorro que contar este año: el acumulado es {0}.",
+          [fmt(accumulated)]);
   return (
     <Card color="#059669" delay={160}>
       <SectionTitle color="#059669">{tr("Ahorro mes a mes")}</SectionTitle>
@@ -178,13 +239,14 @@ export function SavingsChart({ months, currency }: {
                     ? "linear-gradient(180deg,#059669,#05966999)"
                     : "linear-gradient(180deg,#db277799,#db2777)",
                   animationDelay: `${i * 45}ms` }} />
-              <span className="absolute -bottom-5 left-0 right-0 text-center text-[10px] font-bold text-[var(--dim)]">
+              <span className="absolute -bottom-5 left-0 right-0 text-center text-xs font-bold text-[var(--dim)]">
                 {tr(MONTHS_SHORT[i]!)}</span>
             </div>
           );
         })}
       </div>
       <div className="h-5" />
+      <Conclusion color="#059669">{conclusion}</Conclusion>
     </Card>
   );
 }
