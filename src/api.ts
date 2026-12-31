@@ -32,6 +32,7 @@ export const SERVER_URL: string =
     : "https://finanzas-server-axfi.onrender.com/actions";
 
 export const APP_VERSION: string =
+  // 1.0.7: token solo por cabecera, errores por allowlist.
   typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.7";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
