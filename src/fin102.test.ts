@@ -7,7 +7,7 @@ import {
   disconnectSheetWarning102, entryAuthorLabel, exportFailureMessage,
   friendlyErrorMessage, googleAppRequestFromHash, googleAppReturnUrl,
   googleAppWebUrl, googleErrorMessage, googleLoginArgs,
-  groupForKind, heirCandidate, householdDisplayName, inviteExplanation,
+  groupForKind, groupSheetWarnings, heirCandidate, PLAIN_SUM_WARNING, householdDisplayName, inviteExplanation,
   isFreshStart, isGoalAchieved, leaveOwnerWarning,
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
   quickCategories, readGoogleConfig, searchCategories, searchEntries,
@@ -179,7 +179,7 @@ describe("bienvenida, presupuestos e historial", () => {
     expect(isFreshStart(dash)).toBe(false);
     const app = src("App.tsx");
     // El aviso de la hoja solo en Inicio, no en todas las secciones.
-    expect(app).toContain('activeTab === "inicio" && data.warnings');
+    expect(app).toContain('<SheetWarnings warnings={data.warnings');
     // Ocio 20% exacto visible, no solo el permitido con Ingresos X.
     expect(app).toContain('{tr("Ocio")} {data.settings.leisurePct}%: {fmt(s.leisureBudgetCents)}');
     expect(app).toContain("Tu hoja ya cuenta en los totales de arriba");
@@ -397,5 +397,36 @@ describe("1.0.4 caso Pablo: conectar hoja y Google al instante", () => {
       .toBe(false);
     expect(shouldShowGoogleButton({
       config: initialGoogleConfig(null, "id-publico"), isNative: true })).toBe(true);
+  });
+});
+
+describe("avisos de hoja en llano (Rocío 2026-12-31)", () => {
+  test("su aviso exacto se agrupa en uno llano con detalle plegado", () => {
+    const rocio = "El resumen de tu hoja no cuadra con la suma de "
+      + "meses y categorías que leo: ingresos: sumando el detalle "
+      + "salen 16302,63 € y tu resumen dice 16502,63 € (diferencia "
+      + "de 200,00 €); ahorros: sumando el detalle salen 4441,06 € "
+      + "y tu resumen dice 4641,06 € (diferencia de 200,00 €); ocio "
+      + "consumido: sumando el detalle salen 5225,49 € y tu resumen "
+      + "dice 4297,19 € (diferencia de 928,30 €). En Inicio enseño "
+      + "tu resumen, que es la verdad de tu hoja; revisa alguna "
+      + "fila de total que puede estar rota.";
+    const g = groupSheetWarnings([rocio]);
+    expect(g.plain).toBe(true);
+    expect(g.detail).toEqual([rocio]);
+    expect(g.rest).toEqual([]);
+    expect(PLAIN_SUM_WARNING).not.toMatch(/subtotal|detalle/);
+    expect(PLAIN_SUM_WARNING).toContain("No tienes que hacer nada");
+  });
+  test("aviso no técnico se enseña tal cual", () => {
+    const g = groupSheetWarnings(["La hoja se ha desconectado."]);
+    expect(g.plain).toBe(false);
+    expect(g.rest).toEqual(["La hoja se ha desconectado."]);
+  });
+  test("Inicio: aviso llano, detalle plegado y sin pared de preguntas", () => {
+    const app = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
+    expect(app).toContain("PLAIN_SUM_WARNING");
+    expect(app).toContain('tr("Ver detalle")');
+    expect(app).not.toContain("❓ {trServer(q)}");
   });
 });

@@ -606,3 +606,29 @@ export const GOOGLE_NOT_CONFIGURED_NOTE =
   "«Entrar con Google» solo aparece cuando está activado de verdad "
   + "(hace falta el client id web público de Google y que la app lo "
   + "tenga activado); si no lo ves, entra con tu correo.";
+
+/**
+ * Avisos de hoja en llano (Rocío, 2026-12-31): una suma que no
+ * cuadra en su hoja salía como pared técnica («detalle»,
+ * «subtotal», diferencias) y no se entendía. Regla general para
+ * cualquier hoja: arriba UN aviso corto y llano, y las cifras
+ * técnicas solo dentro de «Ver detalle» plegado.
+ */
+export const PLAIN_SUM_WARNING =
+  "Tu hoja tiene una suma que no cuadra; en Inicio ves los "
+  + "números de tu resumen, que son los buenos. "
+  + "No tienes que hacer nada.";
+export function isTechnicalSheetWarning(w: string): boolean {
+  return /no cuadra|no cuadran|subtotal|detalle que la rodea|columna anual|total mensual|fuera de la plantilla|celdas de importe|importes ambiguos|etiqueta no encaja/i
+    .test(w);
+}
+export function groupSheetWarnings(warnings: string[]): {
+  plain: boolean; detail: string[]; rest: string[];
+} {
+  const detail = warnings.filter(isTechnicalSheetWarning);
+  return {
+    plain: detail.length > 0,
+    detail,
+    rest: warnings.filter((w) => !isTechnicalSheetWarning(w)),
+  };
+}

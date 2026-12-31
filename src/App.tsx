@@ -33,7 +33,8 @@ import {
   CURRENCY_HOUSEHOLD_WARNING, disconnectSheetWarning102,
   entryAuthorLabel, exportFailureMessage, friendlyErrorMessage,
   GOALS_EXPLANATION, groupForKind, householdDisplayName,
-  isFreshStart, isGoalAchieved, largeAmountWarning,
+  groupSheetWarnings, isFreshStart, isGoalAchieved, largeAmountWarning,
+  PLAIN_SUM_WARNING,
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
   quickCategories, RESTORE_BACKUP_WARNING, SAVINGS_EXPLANATION,
   searchCategories, searchEntries, SETTINGS_SCOPE_TEXT,
@@ -231,22 +232,17 @@ export function App() {
                 {new Date(cachedSnapshot.savedAt).toLocaleString(localeTag())}{tr(". En cuanto el servidor responda se refrescan solos.")}
 </div>
             )}
-            {activeTab === "inicio" && data.warnings
-              .filter((w) => w !== data.sheetError?.message)
-              .map((w) => (
-              <div key={w} role="alert"
-                className="anim-rise rounded-[22px] bg-[#d97706]/12 p-4 text-sm font-semibold">
-                ⚠️ {trServer(w)}
-              </div>
-            ))}
+            {activeTab === "inicio" && (
+              <SheetWarnings warnings={data.warnings
+                .filter((w) => w !== data.sheetError?.message)} />
+            )}
             {sheetNeedsConfirm && activeTab !== "ajustes" ? (
               <SheetInterpretationCard data={data} canWrite={canWrite}
                 onFlash={showFlash} invalidate={invalidate}
                 onAjustes={() => setTab("ajustes")} />
             ) : (<>
             {activeTab === "inicio" && sheetInterp
-              && (sheetInterp.needsConfirmation
-                || sheetInterp.questions.length > 0) && (
+              && sheetInterp.needsConfirmation && (
               <SheetInterpretationCard data={data} canWrite={canWrite}
                 onFlash={showFlash} invalidate={invalidate}
                 onAjustes={() => setTab("ajustes")} compact />
@@ -349,6 +345,32 @@ type SectionProps = {
   canWrite: boolean; meId: number | string | null; isOwner: boolean;
 };
 
+function SheetWarnings({ warnings }: { warnings: string[] }) {
+  useLang();
+  const grouped = groupSheetWarnings(warnings);
+  return (<>
+    {grouped.plain && (
+      <div role="alert"
+        className="anim-rise rounded-[22px] bg-[#d97706]/12 p-4 text-sm font-semibold">
+        <p>⚠️ {tr(PLAIN_SUM_WARNING)}</p>
+        <details className="mt-2">
+          <summary className="cursor-pointer font-extrabold text-[#0284c7]">
+            {tr("Ver detalle")}</summary>
+          {grouped.detail.map((w) => (
+            <p key={w} className="mt-2">{trServer(w)}</p>
+          ))}
+        </details>
+      </div>
+    )}
+    {grouped.rest.map((w) => (
+      <div key={w} role="alert"
+        className="anim-rise rounded-[22px] bg-[#d97706]/12 p-4 text-sm font-semibold">
+        ⚠️ {trServer(w)}
+      </div>
+    ))}
+  </>);
+}
+
 function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
   onAjustes, compact = false }: {
   data: Dashboard; canWrite: boolean; onFlash: (m: string) => void;
@@ -374,13 +396,24 @@ function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
           ? tr("Antes de enseñarte números: así he entendido tu hoja")
           : tr("Así he entendido tu hoja")}
       </SectionTitle>
-      <ul className="list-disc space-y-1 pl-5 font-semibold">
-        {interp.understood.map((line) => <li key={line}>{trServer(line)}</li>)}
-      </ul>
-      {interp.questions.length > 0 && (
-        <div className="mt-3 rounded-2xl bg-[#d97706]/12 p-3 font-semibold">
-          {interp.questions.map((q) => <p key={q}>❓ {trServer(q)}</p>)}
-        </div>
+      <p className="font-semibold">
+        {interp.needsConfirmation
+          ? tr("¿Son estos tus números? Si están bien, confirma y a seguir.")
+          : tr("Tu hoja está leída y tus números salen en Inicio. No tienes que hacer nada.")}
+      </p>
+      {(interp.understood.length > 0 || interp.questions.length > 0) && (
+        <details className="mt-3">
+          <summary className="cursor-pointer font-extrabold text-[#0284c7]">
+            {tr("Ver detalle")}</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm font-semibold">
+            {interp.understood.map((line) => <li key={line}>{trServer(line)}</li>)}
+          </ul>
+          {interp.questions.length > 0 && (
+            <div className="mt-2 rounded-2xl bg-[#d97706]/12 p-3 text-sm font-semibold">
+              {interp.questions.map((q) => <p key={q}>{trServer(q)}</p>)}
+            </div>
+          )}
+        </details>
       )}
       {interp.needsConfirmation && interp.canConfirm && canWrite && (
         <button type="button" disabled={confirm.isPending}
