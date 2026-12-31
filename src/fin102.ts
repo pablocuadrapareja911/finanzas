@@ -214,9 +214,19 @@ export const RESTORE_BACKUP_WARNING =
 export const SIMPLE_TEMPLATE_NAMES = [
   "Comida", "Salir a comer", "Salario", "Casa", "Transporte", "Ocio",
 ] as const;
-export const isFreshStart = (data: Dashboard): boolean =>
-  data.entries.length === 0
-  && data.categories.every((c) => c.annualCents === 0);
+export const isFreshStart = (data: Dashboard): boolean => {
+  // Con hoja conectada nunca es «desde cero»: sus totales ya cuentan
+  // aunque aún no haya apuntes hechos desde la app (caso Pablo 1.0.5).
+  if (data.mode === "sheet" || data.sheet?.connected) return false;
+  const s = data.summary;
+  const hasMoney = [s?.incomeCents, s?.incomeXCents, s?.expenseCents,
+    s?.savingsCents, s?.leisureSpentCents].some((n) => (n ?? 0) !== 0)
+    || (data.months ?? []).some((m) => m.incomeCents !== 0
+      || m.incomeXCents !== 0 || m.expenseCents !== 0);
+  return data.entries.length === 0 && !hasMoney
+    && data.categories.every((c) => c.annualCents === 0
+      && c.monthsCents.every((n) => n === 0));
+};
 export function searchCategories(
   categories: Category[], query: string,
 ): Category[] {

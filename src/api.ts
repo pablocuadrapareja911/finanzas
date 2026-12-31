@@ -32,7 +32,7 @@ export const SERVER_URL: string =
     : "https://finanzas-server-axfi.onrender.com/actions";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.4";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.5";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -509,6 +509,9 @@ export const api = {
   verifySheetConnection: (args: { code: string }) =>
     callAction<{ status: string; message: string }>(
       "verifySheetConnection", { ...args }),
+  confirmSheetInterpretation: (args: { signature: string }) =>
+    callAction<{ ok: boolean; message: string }>(
+      "confirmSheetInterpretation", { ...args }),
   disconnectSheet: (args: { userId?: number } = {}) =>
     callAction<{ ok: boolean; message?: string;
       alreadyDisconnected?: boolean }>("disconnectSheet", { ...args }),

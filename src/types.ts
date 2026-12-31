@@ -71,6 +71,13 @@ export type SheetStatus = {
   missingYear?: number | null; missingYearTab?: number | boolean | null;
   nextYear?: number | null;
 };
+/** Servidor 1.0.5: cómo se ha interpretado la estructura de la hoja. */
+export type SheetInterpretation = {
+  layout: string; confidence: "high" | "medium" | "low";
+  needsConfirmation: boolean; canConfirm: boolean; readOnly: boolean;
+  signature: string; tabTitle: string; year: number;
+  understood: string[]; questions: string[]; confirmed?: boolean;
+};
 /** Servidor 1.0.1: la hoja falla pero el panel sigue viniendo. */
 export type SheetError = {
   code: string; message: string; year: number;
@@ -83,6 +90,7 @@ export type Dashboard = {
   settings: FinSettings; categories: Category[]; months: MonthData[];
   summary: Summary; goals: Goal[]; entries: Entry[];
   sheet: SheetStatus; warnings: string[];
+  sheetInterpretation?: SheetInterpretation | null;
   sheetError?: SheetError | null;
   /** Servidor 1.0.1: mi nivel en este hogar. */
   level?: "editor" | "viewer" | string | null;

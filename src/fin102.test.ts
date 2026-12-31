@@ -163,6 +163,34 @@ describe("bienvenida, presupuestos e historial", () => {
     expect(isFreshStart(dash)).toBe(true);
     expect(isFreshStart({ ...dash, entries: [entry({})] })).toBe(false);
   });
+  test("1.0.5 caso Pablo: hoja con totales no es bienvenida ni cero", () => {
+    const dash = {
+      mode: "sheet", entries: [], sheet: { connected: true },
+      categories: [cat({ annualCents: 1447773 })],
+      months: [{ month: 12, incomeCents: 0, incomeXCents: 0,
+        savingCents: 0, expenseCents: 4949, leisureCents: 599,
+        balanceCents: -4949 }],
+      summary: { incomeCents: 1500684, incomeXCents: 12922,
+        investmentsCents: 0, expenseCents: 1289259, savingsCents: 224347,
+        leisureBudgetCents: 300137, leisureSpentCents: 363278,
+        leisureBalanceCents: -50219 },
+    } as unknown as Dashboard;
+    expect(isFreshStart(dash)).toBe(false);
+    const app = src("App.tsx");
+    // El aviso de la hoja solo en Inicio, no en todas las secciones.
+    expect(app).toContain('activeTab === "inicio" && data.warnings');
+    // Ocio 20% exacto visible, no solo el permitido con Ingresos X.
+    expect(app).toContain("Ocio {data.settings.leisurePct}%: {fmt(s.leisureBudgetCents)}");
+    expect(app).toContain("Tu hoja ya cuenta en los totales de arriba");
+  });
+  test("1.0.5 hoja distinta: enseña qué entendió y pregunta antes", () => {
+    const app = src("App.tsx");
+    expect(app).toContain("Antes de enseñarte números: así he entendido tu hoja");
+    expect(app).toContain("Sí, así es mi hoja");
+    expect(app).toContain("confirmSheetInterpretation");
+    expect(app).toContain("sheetNeedsConfirm && activeTab !== \"ajustes\"");
+    expect(app).toContain("const entryCanWrite = canWrite && !sheetReadOnly");
+  });
   test("aviso al pasarte del presupuesto y resumen", () => {
     const c = cat({ budgetCents: 10000,
       monthsCents: [9000, ...Array(11).fill(0)] });
@@ -309,7 +337,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.4");
+    expect(pkg.version).toBe("1.0.5");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as

@@ -115,9 +115,13 @@ export function App() {
   const nowMonth = year === new Date().getFullYear()
     ? new Date().getMonth() + 1 : 12;
   const canWrite = canWriteDashboard(data);
+  const sheetInterp = data?.sheetInterpretation ?? null;
+  const sheetNeedsConfirm = sheetInterp?.needsConfirmation === true;
+  const sheetReadOnly = sheetInterp?.readOnly === true;
+  const entryCanWrite = canWrite && !sheetReadOnly && !sheetNeedsConfirm;
   const sectionProps = {
     nowMonth, fmt, onFlash: showFlash, invalidate,
-    canWrite, meId: user?.id ?? null,
+    canWrite: entryCanWrite, meId: user?.id ?? null,
     isOwner: data?.isOwner === true
       || (data?.ownerId != null && user != null
         && String(data.ownerId) === String(user.id)),
@@ -184,7 +188,7 @@ export function App() {
                 cambiar tu nivel en Ajustes → Cuenta.
               </div>
             )}
-            {data.warnings
+            {activeTab === "inicio" && data.warnings
               .filter((w) => w !== data.sheetError?.message)
               .map((w) => (
               <div key={w} role="alert"
@@ -192,6 +196,16 @@ export function App() {
                 ⚠️ {w}
               </div>
             ))}
+            {sheetNeedsConfirm && activeTab !== "ajustes" ? (
+              <SheetInterpretationCard data={data} canWrite={canWrite}
+                onFlash={showFlash} invalidate={invalidate}
+                onAjustes={() => setTab("ajustes")} />
+            ) : (<>
+            {activeTab === "inicio" && sheetInterp && (
+              <SheetInterpretationCard data={data} canWrite={canWrite}
+                onFlash={showFlash} invalidate={invalidate}
+                onAjustes={() => setTab("ajustes")} compact />
+            )}
             {activeTab === "inicio" && (
               <Inicio data={data} {...sectionProps}
                 onAdd={(c) => setAddFor(c)} />
@@ -215,6 +229,7 @@ export function App() {
                   leisurePct={data.settings.leisurePct} currency={currency} />
               </>
             )}
+            </>)}
             {activeTab === "ajustes" && (
               <Ajustes data={data} fmt={fmt} onFlash={showFlash}
                 invalidate={invalidate} canWrite={canWrite} />
@@ -223,7 +238,7 @@ export function App() {
         )}
       </main>
 
-      {canWrite && data && (
+      {entryCanWrite && data && (
       <button type="button" aria-label="Apuntar un gasto o ingreso"
         onClick={() => setAddFor("picker")}
         className="spring fixed bottom-24 right-5 z-40 flex h-16 w-16 items-center justify-center rounded-full text-white shadow-[0_12px_30px_rgba(99,102,241,0.45)]"
@@ -254,7 +269,7 @@ export function App() {
         </div>
       </nav>
 
-      {addFor !== null && data && (
+      {addFor !== null && data && entryCanWrite && (
         <AddEntrySheet data={data}
           initial={addFor === "picker" ? null : addFor}
           onClose={() => setAddFor(null)}
@@ -277,6 +292,60 @@ type SectionProps = {
   invalidate: () => Promise<unknown>;
   canWrite: boolean; meId: number | string | null; isOwner: boolean;
 };
+
+function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
+  onAjustes, compact = false }: {
+  data: Dashboard; canWrite: boolean; onFlash: (m: string) => void;
+  invalidate: () => Promise<unknown>; onAjustes: () => void;
+  compact?: boolean;
+}) {
+  const interp = data.sheetInterpretation;
+  const confirm = useMutation({
+    mutationFn: () => api.confirmSheetInterpretation(
+      { signature: interp!.signature }),
+    onSuccess: (res) => { onFlash(res.message); void invalidate(); },
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "",
+      "No se ha podido confirmar. Vuelve a abrir Inicio e inténtalo otra vez.")),
+  });
+  if (!interp) return null;
+  if (compact && interp.layout === "plantilla-pablo") return null;
+  return (
+    <Card color={interp.needsConfirmation ? "#d97706" : "#0284c7"}>
+      <SectionTitle color={interp.needsConfirmation ? "#d97706" : "#0284c7"}>
+        {interp.needsConfirmation
+          ? "Antes de enseñarte números: así he entendido tu hoja"
+          : "Así he entendido tu hoja"}
+      </SectionTitle>
+      <ul className="list-disc space-y-1 pl-5 font-semibold">
+        {interp.understood.map((line) => <li key={line}>{line}</li>)}
+      </ul>
+      {interp.questions.length > 0 && (
+        <div className="mt-3 rounded-2xl bg-[#d97706]/12 p-3 font-semibold">
+          {interp.questions.map((q) => <p key={q}>❓ {q}</p>)}
+        </div>
+      )}
+      {interp.needsConfirmation && interp.canConfirm && canWrite && (
+        <button type="button" disabled={confirm.isPending}
+          onClick={() => confirm.mutate()}
+          className="spring mt-4 w-full rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50"
+          style={{ background: "#059669" }}>
+          {confirm.isPending ? "Confirmando…" : "Sí, así es mi hoja"}
+        </button>
+      )}
+      {interp.needsConfirmation && interp.canConfirm && !canWrite && (
+        <p className="mt-3 font-semibold">
+          Pide a quien puede apuntar en este hogar que confirme cómo se lee la hoja.</p>
+      )}
+      {interp.needsConfirmation && !interp.canConfirm && (
+        <button type="button" onClick={onAjustes}
+          className="spring mt-4 w-full rounded-2xl bg-[var(--surface-2)] py-3.5 font-extrabold">
+          Ir a Ajustes
+        </button>
+      )}
+    </Card>
+  );
+}
 
 function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
   data: Dashboard; onFlash: (m: string) => void;
@@ -515,7 +584,9 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
       {shown.length === 0 ? (
         <p className="mt-3 text-[var(--dim)]">
           {query ? "Ningún apunte coincide con esa búsqueda."
-            : "Aún no hay apuntes."}</p>
+            : data.mode === "sheet"
+              ? "Tu hoja ya cuenta en los totales de arriba. Aquí saldrán los apuntes que hagas desde la app."
+              : "Aún no hay apuntes."}</p>
       ) : (
         <ul className="mt-1 divide-y divide-[var(--border)]">
           {shown.map((e) => (
@@ -623,7 +694,9 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
               ? (s.leisureSpentCents / (s.leisureBudgetCents + s.incomeXCents)) * 100 : 0} />
         </div>
         <p className="mt-2 text-sm text-[var(--dim)]">
+          Ocio {data.settings.leisurePct}%: {fmt(s.leisureBudgetCents)} ·
           Consumido {fmt(s.leisureSpentCents)} de {fmt(s.leisureBudgetCents + s.incomeXCents)} permitidos
+          ({data.settings.leisurePct}% + Ingresos X {fmt(s.incomeXCents)})
         </p>
       </Card>
 
