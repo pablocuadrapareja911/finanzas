@@ -920,7 +920,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                         <p className="text-xs text-[var(--dim)]">
                           {MONTHS[nowMonth - 1]}: {fmt(monthAmount)}
                           {data.mode === "sheet"
-                            ? c.sheetRow ? " · en tu hoja"
+                            ? c.sheetRow || c.inSheet ? " · en tu hoja"
                               : " · sin sitio en tu hoja (solo en la app)"
                             : " · solo en la app"}
                         </p>
@@ -928,13 +928,13 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                       {(() => { const d = categoryAmountDisplay(c.kind, c.annualCents); return (
                       <span className="font-extrabold" style={{ color: d.color }}>
                         {d.sign}{fmt(d.absCents)}</span>); })()}
-                      {canWrite && data.mode === "sheet" && !c.sheetRow && (
+                      {canWrite && data.mode === "sheet" && !c.sheetRow && !c.inSheet && c.id > 0 && (
                         <button type="button" onClick={() => setAssigning(c)}
                           className="spring rounded-full px-3 py-1.5 text-xs font-bold text-white"
                           style={{ background: "#059669" }}>
                           Poner en mi hoja</button>
                       )}
-                      {canWrite && (
+                      {canWrite && c.id > 0 && (
                       <button type="button" onClick={() => setEditing(c)}
                         className="spring rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold">
                         Editar</button>

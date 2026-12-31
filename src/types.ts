@@ -14,6 +14,8 @@ export type Category = {
   id: number; name: string; kind: FinKind; group: string; color: string;
   icon: string; sheetRow: number | null; monthsCents: number[];
   annualCents: number; budgetCents: number | null;
+  /** 1.0.6: está en la hoja conectada aunque no tenga fila escribible. */
+  inSheet?: boolean;
   /** Servidor 1.0.1: archivada con histórico (sigue contando). */
   archived?: boolean;
   deleted?: boolean;
