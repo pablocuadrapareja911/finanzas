@@ -904,7 +904,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo, showInviteNote = false
   );
 }
 
-type AuthMode = "login" | "register" | "forgot" | "reset" | "verifyEmail";
+type AuthMode = "login" | "register" | "forgot" | "reset" | "verifyEmail" | "device";
 
 export function AuthScreen() {
   useLang();
@@ -989,12 +989,26 @@ export function AuthScreen() {
         setPassword("");
         setPassword2("");
         await completeAuth(res);
+      } else if (mode === "device") {
+        if (!code.trim()) throw new Error(tr("Escribe el código de 6 números de tu otro dispositivo."));
+        const res = await callAction<unknown>("exchangeDeviceLoginCode", {
+          email: cleanEmail, code: code.trim(),
+          ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        });
+        if (isRecord(res) && res.needsTwoFactor === true) {
+          setNeedsTotp(true);
+          setInfo(tr("Tu cuenta tiene verificación en dos pasos: escribe el código de tu app de códigos y toca Entrar otra vez. El código del otro dispositivo sigue valiendo."));
+          return;
+        }
+        await completeAuth(res);
       } else if (mode === "forgot") {
         const res = await callAction<unknown>("requestPasswordReset", { email: cleanEmail });
         setMode("reset");
         setInfo(isRecord(res) && res.emailConfigured === false
-          ? tr("El envío de correos todavía no está activado, así que el código no te llegará. Avisa a Pablo para que lo active.")
-          : tr("Si ese correo tiene cuenta, te llegará un código de 6 números para cambiar la contraseña (vale 15 minutos). Revisa también el correo no deseado."));
+          ? tr("El envío de correos todavía no está activado, así que el código no te llegará. Entra con Google o con un código de tu otro dispositivo.")
+          : isRecord(res) && res.emailCanReachEveryone === false
+            ? tr("El correo de recuperación todavía no puede llegar a tu correo, así que no esperes ningún código: entra con Google o con un código de tu otro dispositivo (en tu móvil, Ajustes → Cuenta y seguridad → Entrar en otro dispositivo).")
+            : tr("Si ese correo tiene cuenta, te llegará un código de 6 números para cambiar la contraseña (vale 15 minutos). Revisa también el correo no deseado."));
       } else {
         if (!code.trim()) throw new Error(tr("Escribe el código que te ha llegado por correo."));
         if (password.length < 8) throw new Error(tr("La contraseña nueva necesita al menos 8 caracteres."));
@@ -1039,6 +1053,7 @@ export function AuthScreen() {
     forgot: { title: tr("¿Has olvidado tu contraseña?"), sub: tr("Pon tu correo y te mandamos un código para cambiarla."), button: tr("Mandarme el código") },
     reset: { title: tr("Pon una contraseña nueva"), sub: tr("Escribe el código que te ha llegado por correo y tu contraseña nueva."), button: tr("Cambiar contraseña") },
     verifyEmail: { title: tr("Confirma tu correo"), sub: tr("Te hemos mandado un código de 6 números. Escríbelo aquí para entrar."), button: tr("Confirmar y entrar") },
+    device: { title: tr("Entrar con un código"), sub: tr("En el dispositivo donde ya estás dentro, ve a Ajustes → Cuenta y seguridad → Entrar en otro dispositivo y crea un código. Escríbelo aquí con tu correo."), button: tr("Entrar") },
   };
   const t = titles[mode];
 
@@ -1108,14 +1123,14 @@ export function AuthScreen() {
                 autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
                 placeholder={tr("tu@correo.es")} maxLength={120} />
             </div>
-            {(mode === "reset" || mode === "verifyEmail") && (
+            {(mode === "reset" || mode === "verifyEmail" || mode === "device") && (
               <div>
-                <label htmlFor="auth-code" className={labelCls}>{tr("Código del correo")}</label>
+                <label htmlFor="auth-code" className={labelCls}>{mode === "device" ? tr("Código de tu otro dispositivo") : tr("Código del correo")}</label>
                 <input id="auth-code" className={inputCls} value={code} autoComplete="one-time-code"
                   onChange={(e) => setCode(e.target.value)} placeholder={tr("El código que te ha llegado")} maxLength={120} />
               </div>
             )}
-            {mode !== "forgot" && mode !== "verifyEmail" && (
+            {mode !== "forgot" && mode !== "verifyEmail" && mode !== "device" && (
               <div>
                 <label htmlFor="auth-password" className={labelCls}>
                   {mode === "reset" ? tr("Contraseña nueva *") : tr("Contraseña *")}
@@ -1135,7 +1150,8 @@ export function AuthScreen() {
               </div>
             )}
             {((mode === "login" && needsTotp) || (mode === "reset" && resetNeedsTotp)
-              || (mode === "verifyEmail" && needsTotp)) && (
+              || (mode === "verifyEmail" && needsTotp)
+              || (mode === "device" && needsTotp)) && (
               <div>
                 <label htmlFor="auth-totp" className={labelCls}>{tr("Código de verificación")}</label>
                 <input id="auth-totp" className={inputCls} value={totpCode}
@@ -1218,6 +1234,11 @@ export function AuthScreen() {
                   className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
                   
 {tr("He olvidado mi contraseña")}
+</button>
+                <button type="button" onClick={() => switchMode("device")}
+                  className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
+                  
+{tr("Entrar con un código de mi otro dispositivo")}
 </button>
                 <button type="button" onClick={() => switchMode("register")}
                   className="spring block min-h-12 w-full py-3 text-[var(--accent)]">
@@ -1371,6 +1392,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   });
   // D4: códigos de reserva recién creados (se enseñan una vez).
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [deviceCode, setDeviceCode] = useState("");
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceError, setDeviceError] = useState("");
   // D5: cuándo caduca el código de invitación enseñado.
   const [inviteExpiresAt, setInviteExpiresAt] = useState<number | null>(null);
 
@@ -2208,6 +2232,34 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
           {chevron}
         </summary>
         <div className="mt-3 space-y-4">
+      <section aria-label={tr("Entrar en otro dispositivo")} className={cardCls}>
+        <h2 className="text-lg font-extrabold tracking-tight">{tr("Entrar en otro dispositivo")}</h2>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          {tr("Para entrar en tu tablet u otro móvil sin contraseña: crea un código aquí y escríbelo allí con tu correo. Vale 10 minutos y una sola vez.")}
+        </p>
+        {deviceCode && (
+          <p role="status" className="mt-4 rounded-2xl bg-[#30d158]/16 px-4 py-4 text-center">
+            <span className="block text-4xl font-extrabold tracking-[0.3em]">{deviceCode}</span>
+            <span className="mt-1 block text-sm font-semibold">{tr("Escríbelo en el otro dispositivo con tu correo.")}</span>
+          </p>
+        )}
+        {deviceError && <p role="alert" className={errCls}>{deviceError}</p>}
+        <button type="button" disabled={deviceBusy}
+          onClick={async () => {
+            setDeviceBusy(true); setDeviceError("");
+            try {
+              const res = await callAction<unknown>("createDeviceLoginCode", {});
+              const created = isRecord(res) ? str(res.code) : null;
+              if (!created) throw new Error(tr("No se ha podido crear el código. Vuelve a intentarlo."));
+              setDeviceCode(created);
+            } catch (e) {
+              setDeviceError(errText(e, tr("No se ha podido crear el código.")));
+            } finally { setDeviceBusy(false); }
+          }}
+          className="spring mt-4 w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35 disabled:opacity-50">
+          {deviceBusy ? tr("Creando…") : deviceCode ? tr("Crear otro código") : tr("Crear código para entrar")}
+        </button>
+      </section>
       <section aria-label={tr("Tu perfil")} className={cardCls}>
         <h2 className="text-lg font-extrabold tracking-tight">{tr("Tu cuenta")}</h2>
         <div className="mt-4">
