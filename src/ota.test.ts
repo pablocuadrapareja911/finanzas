@@ -206,3 +206,16 @@ describe("runOtaCheck", () => {
     expect(storage.get("finanzas-session-token")).toBe("token-real");
   });
 });
+
+describe("CSP y OTA en la APK", () => {
+  test("connect-src permite el origen oficial del manifiesto", async () => {
+    // En la APK el origen es https://localhost, no github.io: sin
+    // este permiso el fetch de ota.json muere por CSP y la OTA
+    // nunca entra (fallo real 2027-01-02, botón que no salía).
+    const html = await Bun.file(new URL("../index.html", import.meta.url)).text();
+    const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)?.[1] ?? "";
+    const connect = csp.split(";").map((d) => d.trim())
+      .find((d) => d.startsWith("connect-src")) ?? "";
+    expect(connect).toContain("https://pablocuadrapareja911.github.io");
+  });
+});

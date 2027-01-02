@@ -318,7 +318,8 @@ export function App() {
       </main>
 
       {entryCanWrite && data && showApuntarHint && (
-        <div role="status" className="anim-rise fixed bottom-44 right-5 z-40 w-64 rounded-[22px] bg-[#14141c] p-4 text-white shadow-2xl">
+        <div role="status" className="anim-rise fixed right-5 z-40 w-64 max-w-[calc(100vw-2.5rem)] rounded-[22px] bg-[#14141c] p-4 text-white shadow-2xl"
+          style={{ bottom: "calc(11.75rem + env(safe-area-inset-bottom, 0px))" }}>
           <p className="font-extrabold">{tr("Aquí apuntas gastos e ingresos")}</p>
           <a href="./tutorial.html" target="_blank" rel="noreferrer"
             className="mt-1 block font-bold text-[#a5b4fc] underline">
@@ -331,8 +332,8 @@ export function App() {
       {entryCanWrite && data && (
       <button type="button" aria-label={tr("Apuntar un gasto o ingreso")}
         onClick={() => { dismissApuntarHint(); setAddFor({ category: null }); }}
-        className="spring fixed bottom-24 right-5 z-40 flex h-16 items-center gap-1 rounded-full px-6 text-lg font-extrabold text-white shadow-[0_12px_30px_rgba(99,102,241,0.45)]"
-        style={{ background: "linear-gradient(145deg,#6366f1,#7c3aed)" }}>
+        className="spring fixed right-5 z-40 flex h-16 items-center gap-1 rounded-full px-6 text-lg font-extrabold text-white shadow-[0_12px_30px_rgba(99,102,241,0.45)]"
+        style={{ background: "linear-gradient(145deg,#6366f1,#7c3aed)", bottom: "calc(6.75rem + env(safe-area-inset-bottom, 0px))" }}>
         <Icon path={ICONS.plus} size={28} /> {tr("Apuntar")}
       </button>
       )}
@@ -367,7 +368,8 @@ export function App() {
       )}
       {flash && (
         <div role="status"
-          className="anim-island fixed inset-x-4 bottom-44 z-50 mx-auto max-w-md rounded-full bg-[#14141c] px-5 py-3.5 text-center font-bold text-white shadow-2xl">
+          className="anim-island fixed inset-x-4 z-50 mx-auto max-w-md rounded-full bg-[#14141c] px-5 py-3.5 text-center font-bold text-white shadow-2xl"
+          style={{ bottom: "calc(17rem + env(safe-area-inset-bottom, 0px))" }}>
           {flash}
         </div>
       )}
