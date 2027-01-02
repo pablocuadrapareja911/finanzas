@@ -76,3 +76,42 @@ describe("selector personalizable 1.0.24", () => {
     expect(prefs.sections[0]!.categoryIds).toEqual([1, 3, 4]);
   });
 });
+
+describe("lista exacta de Rocío 2027-01-02 en el selector", () => {
+  test("las 41 de Gastos, cada una en su apartado, «Otro» distinguibles", () => {
+    const gastos: Array<[string, string[]]> = [
+      ["Casa", ["Hipoteca / Alquiler", "Seguro de hogar",
+        "Impuestos sobre la propiedad",
+        "Mantenimiento y reparaciones del hogar",
+        "Servicios públicos (electricidad, gas, agua)",
+        "Servicios de Internet y Streaming", "Otro (Casa)",
+        "Otro 2 (Casa)"]],
+      ["Transporte", ["Pagos del coche", "Combustible / Gasolina",
+        "Seguro de coche", "Transporte público / Viajes compartidos",
+        "Mantenimiento y reparaciones", "Viajes Extraordinarios",
+        "Otro (Transporte)"]],
+      ["Salud", ["Seguro de salud", "Gastos médicos",
+        "Odontología / Visión", "Suplementos", "Otro (Salud)"]],
+      ["Vida diaria", ["Comida", "Artículos para el hogar",
+        "Ropa y zapatos", "Cuidado de niños / Cuotas escolares",
+        "Cuidado y suministros para mascotas"]],
+      ["Ocio", ["Salir a comer", "Videojuegos", "Pasatiempos y otros",
+        "Viajes / Vacaciones", "Suscripciones"]],
+      ["Personal y Familiar", ["Cuidado personal",
+        "Regalos y celebraciones", "Educación y desarrollo",
+        "Membresías y suscripciones", "Otro (Personal y Familiar)"]],
+      ["Donación", ["Contribuciones caritativas",
+        "Donaciones religiosas / Diezmos", "Otro (Donación)"]],
+      ["Otros", ["Retirada de efectivo", "Deuda", "Otros"]],
+    ];
+    let id = 0;
+    const all = gastos.flatMap(([g, ss]) =>
+      ss.map((s) => cat(++id, s, "expense", g)));
+    const sections = pickerSections(all,
+      { layout: "grid", sections: [], hidden: [], favorites: [] });
+    expect(sections.map((s) => s.title)).toEqual(gastos.map(([g]) => g));
+    expect(sections.map((s) => s.cats.map((c) => c.name)))
+      .toEqual(gastos.map(([, ss]) => ss));
+    expect(sections.flatMap((s) => s.cats)).toHaveLength(41);
+  });
+});
