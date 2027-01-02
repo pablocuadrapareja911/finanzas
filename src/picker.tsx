@@ -3,7 +3,7 @@
 // arrastrando, cuadrícula / lista vertical / horizontal, ocultar
 // las que no se usan y favoritas arriba. Se guarda por persona y
 // hogar en el servidor (updatePickerPrefs) y se sincroniza.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Category, FinKind, PickerPrefs } from "./types";
 import { tr, trGroup, useLang } from "./i18n";
 import { searchCategories } from "./fin102";
@@ -92,6 +92,36 @@ const move = <T,>(arr: T[], from: number, to: number): T[] => {
   return next;
 };
 
+/** Soltar el arrastre: la categoría pasa a la sección `toSec` en la
+ * posición `toIdx` de esa sección sin contarla a ella (así puede
+ * cambiar de título arrastrando). Las flechas siguen como alternativa. */
+export function commitDragMove(
+  sections: PickerPrefs["sections"], catId: number,
+  toSec: number, toIdx: number,
+): PickerPrefs["sections"] {
+  const fromSec = sections.findIndex((s) => s.categoryIds.includes(catId));
+  if (fromSec < 0 || toSec < 0 || toSec >= sections.length) return sections;
+  return sections.map((s, j) => {
+    const without = s.categoryIds.filter((id) => id !== catId);
+    if (j !== toSec) return { ...s, categoryIds: without };
+    const at = Math.max(0, Math.min(toIdx, without.length));
+    return { ...s, categoryIds: [...without.slice(0, at), catId,
+      ...without.slice(at)] };
+  });
+}
+
+interface DragGeom {
+  catId: number; fromSec: number; fromIdx: number;
+  origTop: number; height: number; startContentY: number;
+  sections: Array<{ top: number; bottom: number;
+    rows: Array<{ top: number; mid: number; bottom: number }> }>;
+}
+interface DragState {
+  catId: number; fromSec: number; fromIdx: number;
+  toSec: number; toIdx: number; dy: number; step: number;
+  settling: boolean;
+}
+
 export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
   categories: Category[]; prefs: PickerPrefs;
   onSelect: (c: Category) => void;
@@ -103,7 +133,13 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
   const [draft, setDraft] = useState<PickerPrefs>(prefs);
   const [newTitle, setNewTitle] = useState("");
   const [saving, setSaving] = useState(false);
-  const [drag, setDrag] = useState<{ sec: number; idx: number } | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<number, HTMLLIElement>());
+  const secRefs = useRef(new Map<number, HTMLDivElement>());
+  const geomRef = useRef<DragGeom | null>(null);
+  const lastClientY = useRef(0);
+  const scrollRaf = useRef(0);
   const current = customizing ? draft : prefs;
   const found = search.trim()
     ? searchCategories(categories.filter((c) => !c.archived && c.id > 0),
@@ -128,6 +164,155 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
   const toggleIn = (key: "hidden" | "favorites", id: number) =>
     setDraft((d) => ({ ...d, [key]: d[key].includes(id)
       ? d[key].filter((x) => x !== id) : [...d[key], id] }));
+
+  // Arrastre fluido con el asa ⠿ (Pablo, 2027-01-02, como IronBlaze):
+  // mantener pulsado y mover arriba/abajo, también entre títulos.
+  // La fila sigue el dedo, las vecinas se apartan deslizando y al
+  // soltar encaja. Pointer Events: vale iPhone, Android y web.
+  const contentY = (clientY: number) => {
+    const wrap = wrapRef.current;
+    return wrap ? clientY - wrap.getBoundingClientRect().top : clientY;
+  };
+  const updateDrag = (clientY: number) => {
+    const g = geomRef.current;
+    if (!g) return;
+    const dy = contentY(clientY) - g.startContentY;
+    const center = g.origTop + g.height / 2 + dy;
+    let toSec = g.sections.findIndex(
+      (s) => center >= s.top && center <= s.bottom);
+    if (toSec < 0) {
+      toSec = center < g.sections[0]!.top ? 0 : g.sections.length - 1;
+      let best = Infinity;
+      g.sections.forEach((s, j) => {
+        const d = center < s.top ? s.top - center : center - s.bottom;
+        if (d < best) { best = d; toSec = j; }
+      });
+    }
+    const rows = g.sections[toSec]!.rows;
+    let toIdx = 0;
+    rows.forEach((r, i) => {
+      if (toSec === g.fromSec && i === g.fromIdx) return;
+      if (r.mid < center) toIdx++;
+    });
+    setDragState((prev) => {
+      if (prev && (prev.toSec !== toSec || prev.toIdx !== toIdx)) {
+        navigator.vibrate?.(8);
+      }
+      return { catId: g.catId, fromSec: g.fromSec, fromIdx: g.fromIdx,
+        toSec, toIdx, dy, step: g.height + 6, settling: false };
+    });
+  };
+  const scrollerOf = (el: HTMLElement): HTMLElement | null => {
+    let node: HTMLElement | null = el.parentElement;
+    while (node) {
+      const oy = getComputedStyle(node).overflowY;
+      if ((oy === "auto" || oy === "scroll")
+        && node.scrollHeight > node.clientHeight + 4) return node;
+      node = node.parentElement;
+    }
+    return null;
+  };
+  const autoScroll = (handle: HTMLElement) => {
+    cancelAnimationFrame(scrollRaf.current);
+    const tick = () => {
+      if (!geomRef.current) return;
+      const sc = scrollerOf(handle);
+      const view = sc ? sc.getBoundingClientRect()
+        : { top: 0, bottom: innerHeight };
+      const y = lastClientY.current;
+      let delta = 0;
+      if (y < view.top + 72) delta = -Math.ceil((view.top + 72 - y) / 6);
+      else if (y > view.bottom - 72) {
+        delta = Math.ceil((y - (view.bottom - 72)) / 6);
+      }
+      if (delta !== 0) {
+        if (sc) sc.scrollTop += delta; else scrollBy(0, delta);
+        updateDrag(y);
+      }
+      scrollRaf.current = requestAnimationFrame(tick);
+    };
+    scrollRaf.current = requestAnimationFrame(tick);
+  };
+  const startDrag = (e: React.PointerEvent<HTMLElement>,
+    si: number, ci: number, catId: number,
+    draftSections: PickerSection[]) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const wrap = wrapRef.current;
+    const row = rowRefs.current.get(catId);
+    if (!wrap || !row) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const wrapTop = wrap.getBoundingClientRect().top;
+    const sections = draftSections.map((sec, j) => {
+      const box = secRefs.current.get(j);
+      const rect = box?.getBoundingClientRect();
+      return {
+        top: rect ? rect.top - wrapTop : 0,
+        bottom: rect ? rect.bottom - wrapTop : 0,
+        rows: sec.cats.map((c) => {
+          const r = rowRefs.current.get(c.id)?.getBoundingClientRect();
+          const top = r ? r.top - wrapTop : 0;
+          const h = r ? r.height : 0;
+          return { top, mid: top + h / 2, bottom: top + h };
+        }),
+      };
+    });
+    const rect = row.getBoundingClientRect();
+    geomRef.current = {
+      catId, fromSec: si, fromIdx: ci,
+      origTop: rect.top - wrapTop, height: rect.height,
+      startContentY: contentY(e.clientY), sections,
+    };
+    lastClientY.current = e.clientY;
+    navigator.vibrate?.(12);
+    setDragState({ catId, fromSec: si, fromIdx: ci, toSec: si, toIdx: ci,
+      dy: 0, step: rect.height + 6, settling: false });
+    autoScroll(e.currentTarget);
+  };
+  const endDrag = (commit: boolean) => {
+    cancelAnimationFrame(scrollRaf.current);
+    const g = geomRef.current;
+    geomRef.current = null;
+    if (!g || !commit) { setDragState(null); return; }
+    setDragState((prev) => {
+      if (!prev) return null;
+      const dest = g.sections[prev.toSec]!;
+      const rowsWithout = dest.rows.filter(
+        (_, i) => !(prev.toSec === g.fromSec && i === g.fromIdx));
+      const insertionTop = prev.toIdx < rowsWithout.length
+        ? rowsWithout[prev.toIdx]!.top
+        : rowsWithout.length
+          ? rowsWithout[rowsWithout.length - 1]!.bottom + 6
+          : dest.top + 52;
+      const adj = prev.toSec > g.fromSec
+        || (prev.toSec === g.fromSec && prev.toIdx > g.fromIdx)
+        ? prev.step : 0;
+      const finalDy = insertionTop - g.origTop - adj;
+      setTimeout(() => {
+        setDraft((d) => ({ ...d, sections: commitDragMove(
+          d.sections, g.catId, prev.toSec, prev.toIdx) }));
+        setDragState(null);
+      }, 160);
+      return { ...prev, dy: finalDy, settling: true };
+    });
+  };
+  const rowShift = (si: number, ci: number, catId: number): number => {
+    const d = dragState;
+    if (!d || d.catId === catId) return 0;
+    if (d.fromSec === d.toSec) {
+      if (si !== d.fromSec) return 0;
+      if (d.toIdx > d.fromIdx && ci > d.fromIdx && ci <= d.toIdx) {
+        return -d.step;
+      }
+      if (d.toIdx < d.fromIdx && ci >= d.toIdx && ci < d.fromIdx) {
+        return d.step;
+      }
+      return 0;
+    }
+    if (si === d.fromSec && ci > d.fromIdx) return -d.step;
+    if (si === d.toSec && ci >= d.toIdx) return d.step;
+    return 0;
+  };
 
   const catButton = (c: Category) => {
     if (current.layout === "list") {
@@ -211,7 +396,7 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
   const draftSections = pickerSections(categories, draft, true)
     .filter((s) => s.id !== "__fav");
   return (
-    <div className="space-y-5">
+    <div className="relative space-y-5" ref={wrapRef}>
       <p className="font-extrabold">{tr("Ponlo a tu gusto")}</p>
       <div>
         <p className="mb-2 text-sm font-bold text-[var(--dim)]">
@@ -245,9 +430,13 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
           {tr("Añadir título")}</button>
       </div>
       <p className="text-sm font-semibold text-[var(--dim)]">
-        {tr("Sube o baja cada categoría con las flechas, márcala con ⭐ para verla arriba del todo, ocúltala con el ojo o muévela a otro título.")}</p>
+        {tr("Mantén pulsado ⠿ y arrastra cada categoría arriba o abajo, también a otro título. O usa las flechas, márcala con ⭐ para verla arriba del todo y ocúltala con el ojo.")}</p>
       {draftSections.map((sec, si) => (
-        <div key={sec.id} className="rounded-3xl bg-[var(--surface-2)]/60 p-3">
+        <div key={sec.id} ref={(el) => {
+            if (el) secRefs.current.set(si, el);
+            else secRefs.current.delete(si);
+          }}
+          className="rounded-3xl bg-[var(--surface-2)]/60 p-3">
           <div className="mb-2 flex items-center gap-2">
             <input value={draft.sections[si]?.title ?? sec.title}
               aria-label={tr("Título de la sección")}
@@ -279,20 +468,39 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
             {sec.cats.map((c, ci) => {
               const isFav = draft.favorites.includes(c.id);
               const isHidden = draft.hidden.includes(c.id);
+              const dragging = dragState?.catId === c.id;
+              const shift = dragging ? dragState.dy
+                : rowShift(si, ci, c.id);
               return (
-                <li key={c.id} draggable
-                  onDragStart={() => setDrag({ sec: si, idx: ci })}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (drag && drag.sec === si) {
-                      patchSection(si, (ids) => move(ids, drag.idx, ci));
-                    }
-                    setDrag(null);
+                <li key={c.id} ref={(el) => {
+                    if (el) rowRefs.current.set(c.id, el);
+                    else rowRefs.current.delete(c.id);
+                  }}
+                  style={{
+                    transform: shift
+                      ? `translateY(${shift}px)${dragging && !dragState.settling ? " scale(1.02)" : ""}`
+                      : undefined,
+                    transition: dragging && !dragState.settling
+                      ? "none" : "transform 160ms ease",
+                    zIndex: dragging ? 20 : undefined,
+                    position: dragging ? "relative" : undefined,
+                    boxShadow: dragging
+                      ? "0 12px 28px rgba(0,0,0,.28)" : undefined,
                   }}
                   className={`flex items-center gap-1.5 rounded-2xl bg-[var(--surface)] px-2 py-1.5 ${
-                    isHidden ? "opacity-45" : ""}`}>
-                  <span className="cursor-grab px-1 text-[var(--dim)]"
-                    aria-hidden="true">⠿</span>
+                    isHidden && !dragging ? "opacity-45" : ""}`}>
+                  <span role="button" aria-label={tr("Arrastrar para mover")}
+                    onPointerDown={(e) =>
+                      startDrag(e, si, ci, c.id, draftSections)}
+                    onPointerMove={(e) => {
+                      if (!geomRef.current) return;
+                      lastClientY.current = e.clientY;
+                      updateDrag(e.clientY);
+                    }}
+                    onPointerUp={() => endDrag(true)}
+                    onPointerCancel={() => endDrag(false)}
+                    className="-my-1.5 cursor-grab touch-none select-none px-2 py-2.5 text-lg text-[var(--dim)] active:cursor-grabbing">
+                    ⠿</span>
                   <span className="text-xl">{c.icon}</span>
                   <span className="min-w-0 flex-1 truncate font-bold">
                     {c.name}</span>

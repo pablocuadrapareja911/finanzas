@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { materializePrefs, pickerSections } from "./picker";
+import { commitDragMove, materializePrefs, pickerSections } from "./picker";
 import type { Category } from "./types";
 
 const cat = (id: number, name: string, kind: Category["kind"],
@@ -113,5 +113,31 @@ describe("lista exacta de Rocío 2027-01-02 en el selector", () => {
     expect(sections.map((s) => s.cats.map((c) => c.name)))
       .toEqual(gastos.map(([, ss]) => ss));
     expect(sections.flatMap((s) => s.cats)).toHaveLength(41);
+  });
+});
+
+describe("arrastre fluido con el asa 1.0.28", () => {
+  const secs = [
+    { id: "casa", title: "Casa", categoryIds: [1, 2, 3] },
+    { id: "trans", title: "Transporte", categoryIds: [4, 5] },
+    { id: "vacio", title: "Lo mío", categoryIds: [] as number[] },
+  ];
+  test("bajar dentro del mismo título", () => {
+    expect(commitDragMove(secs, 1, 0, 2)[0]!.categoryIds)
+      .toEqual([2, 3, 1]);
+  });
+  test("subir dentro del mismo título", () => {
+    expect(commitDragMove(secs, 3, 0, 0)[0]!.categoryIds)
+      .toEqual([3, 1, 2]);
+  });
+  test("arrastrar a otro título, en su posición", () => {
+    const out = commitDragMove(secs, 2, 1, 1);
+    expect(out[0]!.categoryIds).toEqual([1, 3]);
+    expect(out[1]!.categoryIds).toEqual([4, 2, 5]);
+  });
+  test("arrastrar a un título vacío y al final", () => {
+    expect(commitDragMove(secs, 5, 2, 0)[2]!.categoryIds).toEqual([5]);
+    expect(commitDragMove(secs, 4, 0, 99)[0]!.categoryIds)
+      .toEqual([1, 2, 3, 4]);
   });
 });
