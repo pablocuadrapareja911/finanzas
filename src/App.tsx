@@ -643,6 +643,7 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
 }) {
   useLang();
   const [confirmUndo, setConfirmUndo] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const undo = useMutation({
     mutationFn: () => api.undoEntry({ entryId: entry.id }),
     onSuccess: () => { onFlash(tr("Apunte deshecho. Puedes rehacerlo desde el historial.")); void invalidate(); },
@@ -655,6 +656,12 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
     onError: (e) => onFlash(friendlyErrorMessage(
       e instanceof Error ? e.message : "",
       tr("Todavía no se puede rehacer este apunte. Vuelve a apuntarlo si lo necesitas."))),
+  });
+  const del = useMutation({
+    mutationFn: () => api.deleteEntry({ entryId: entry.id }),
+    onSuccess: () => { onFlash(tr("Apunte borrado del todo ✓")); void invalidate(); },
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "", tr("No se ha podido borrar"))),
   });
   const d = entryDisplay(entry.kind, entry.amountCents);
   const author = entryAuthorLabel(entry, meId);
@@ -673,7 +680,7 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
             {fmtDateKey(entry.date)}{author ? ` · ${author}` : ""}
             {entry.undone ? tr(" · deshecho") : ""}</p>
         </div>
-        <span className="font-extrabold" style={{ color: d.color }}>
+        <span className="shrink-0 whitespace-nowrap font-extrabold" style={{ color: d.color }}>
           {d.sign}{fmt(d.absCents)}{d.isRefund ? tr(" devolución") : ""}</span>
       </div>
       {canWrite && mineOrOwner && (
@@ -705,13 +712,29 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
               )}
             </>
           )}
-          {entry.undone && (
+          {entry.undone && (<>
             <button type="button" disabled={redo.isPending}
               onClick={() => redo.mutate()}
-              className="spring rounded-full px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+              className="spring rounded-full px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
               style={{ background: "#059669" }}>
               {redo.isPending ? tr("Rehaciendo…") : tr("Rehacer")}</button>
-          )}
+            {!confirmDelete ? (
+              <button type="button" onClick={() => setConfirmDelete(true)}
+                className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
+                {tr("Borrar del todo")}</button>
+            ) : (<>
+              <span className="w-full text-xs font-bold">
+                {tr("¿Borrar este apunte del todo? No saldrá más en el historial.")}</span>
+              <button type="button" disabled={del.isPending}
+                onClick={() => del.mutate()}
+                className="spring rounded-full px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                style={{ background: "#db2777" }}>
+                {del.isPending ? tr("Borrando…") : tr("Sí, borrar del todo")}</button>
+              <button type="button" onClick={() => setConfirmDelete(false)}
+                className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
+                {tr("Mejor no")}</button>
+            </>)}
+          </>)}
         </div>
       )}
       {canWrite && !mineOrOwner && !entry.undone
@@ -782,7 +805,7 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
           {tr("Buscar un apunte")}</button>
       )}
       {showSearch && (<>
-      <div className="flex gap-2">
+      <div className="mb-3 flex gap-2">
         <label className="sr-only" htmlFor="history-search">{tr("Buscar en el historial")}</label>
         <input id="history-search" value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -810,7 +833,7 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
               ? tr("Tu hoja ya cuenta en los totales de arriba. Aquí saldrán los apuntes que hagas desde la app.")
               : tr("Aún no hay apuntes.")}</p>
       ) : (
-        <ul className="mt-1 divide-y divide-[var(--border)]">
+        <ul className="mt-1 divide-y divide-[var(--border)] pb-24 sm:pb-20">
           {shown.map((e) => (
             <EntryRow key={e.id} entry={e} fmt={fmt} canWrite={canWrite}
               meId={meId} isOwner={isOwner} onFlash={onFlash}

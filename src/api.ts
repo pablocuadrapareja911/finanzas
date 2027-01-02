@@ -484,6 +484,8 @@ export const api = {
   redoEntry: (args: { entryId: number }) =>
     callAction<{ entry: Dashboard["entries"][number] }>(
       "redoEntry", { ...args, id: args.entryId }),
+  deleteEntry: (args: { entryId: number }) =>
+    callAction<{ ok: boolean }>("deleteEntry", { ...args, id: args.entryId }),
   restoreCategory: (args: { categoryId: number }) =>
     callAction<{ ok: boolean; category?: Category; message?: string }>(
       "restoreCategory", { ...args, id: args.categoryId }),
