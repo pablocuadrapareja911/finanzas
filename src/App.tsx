@@ -106,6 +106,16 @@ export function App() {
   const query = useQuery({
     queryKey: ["dashboard", ownerKey, activeHouseholdId, year],
     queryFn: () => api.getDashboard({ year }),
+    // 1.0.29 (Pablo, 2027-01-02: el cambio de la hoja tardaba en
+    // verse): pinta al instante lo guardado (initialData) y
+    // refresca por detrás SIEMPRE al abrir, al volver a primer
+    // plano y al recuperar conexión, sin esperar a que caduque
+    // una caché larga. El servidor absorbe ráfagas con su caché
+    // corta de 5 s y uniendo lecturas simultáneas.
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     initialData: cached && cached.year === year
       && (activeHouseholdId === null
         || String(cached.householdId) === activeHouseholdId)
@@ -138,6 +148,26 @@ export function App() {
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  // 1.0.29: en la APK el volver a primer plano no siempre dispara
+  // el foco que escucha React Query; se refresca también a mano
+  // al hacerse visible o recuperar el foco, como mucho una vez
+  // cada 3 s para no machacar el servidor gratis.
+  const lastForegroundRefresh = useRef(0);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      const t = Date.now();
+      if (t - lastForegroundRefresh.current < 3_000) return;
+      lastForegroundRefresh.current = t;
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [queryClient]);
   const visibleTabs = TABS.filter((t) =>
     !data || data.settings.visibleSections.includes(t.id) || t.id === "ajustes");
   const activeTab = visibleTabs.some((t) => t.id === tab) ? tab : (visibleTabs[0]?.id ?? "ajustes");
