@@ -380,12 +380,21 @@ function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
   useLang();
   const interp = data.sheetInterpretation;
   const confirm = useMutation({
+    // El año que se está mirando: la huella enseñada es de ese año
+    // (sin él, confirmar en año nuevo entraba en bucle, Rocío
+    // 2027-01-02).
     mutationFn: () => api.confirmSheetInterpretation(
-      { signature: interp!.signature }),
+      { signature: interp!.signature, year: data.year }),
     onSuccess: (res) => { onFlash(trServer(res.message)); void invalidate(); },
-    onError: (e) => onFlash(friendlyErrorMessage(
-      e instanceof Error ? e.message : "",
-      tr("No se ha podido confirmar. Vuelve a abrir Inicio e inténtalo otra vez."))),
+    onError: (e) => {
+      // Si la hoja cambió de verdad, refrescar para enseñar la
+      // interpretación nueva una sola vez, nunca la tarjeta vieja
+      // en bucle.
+      void invalidate();
+      onFlash(friendlyErrorMessage(
+        e instanceof Error ? e.message : "",
+        tr("No se ha podido confirmar. Vuelve a abrir Inicio e inténtalo otra vez.")));
+    },
   });
   if (!interp) return null;
   if (compact && interp.layout === "plantilla-pablo") return null;

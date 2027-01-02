@@ -563,7 +563,7 @@ export const api = {
   verifySheetConnection: (args: { code: string }) =>
     callAction<{ status: string; message: string }>(
       "verifySheetConnection", { ...args }),
-  confirmSheetInterpretation: (args: { signature: string }) =>
+  confirmSheetInterpretation: (args: { signature: string; year?: number }) =>
     callAction<{ ok: boolean; message: string }>(
       "confirmSheetInterpretation", { ...args }),
   disconnectSheet: (args: { userId?: number } = {}) =>
