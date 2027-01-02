@@ -5,6 +5,9 @@
 // El test i18n.test.ts comprueba que ningún tr() falta aquí.
 
 export const EN: Record<string, string> = {
+  "Tu hoja se lee tal cual y no se toca. Lo que apuntes con «+ Apuntar» queda guardado en la app y se suma a tus números aquí.": "Your sheet is read as it is and is not touched. What you enter with “+ Add” is saved in the app and added to your numbers here.",
+  "Apuntado en la app ✓ Tu hoja no se toca.": "Entered in the app ✓ Your sheet is not touched.",
+  "Quedará guardado en la app y se sumará a «{0}» en el mes de la fecha. Tu hoja no se toca.": "It will be saved in the app and added to “{0}” in the month of the date. Your sheet is not touched.",
   "Hoja aprobada ✓": "Sheet approved ✓",
   "No se ha podido aprobar": "Could not approve",
   "Solicitud rechazada": "Request rejected",
@@ -1141,6 +1144,9 @@ export const EN: Record<string, string> = {
 };
 
 export const NO: Record<string, string> = {
+  "Tu hoja se lee tal cual y no se toca. Lo que apuntes con «+ Apuntar» queda guardado en la app y se suma a tus números aquí.": "Arket ditt leses som det er og røres ikke. Det du registrerer med «+ Registrer», lagres i appen og legges til tallene dine her.",
+  "Apuntado en la app ✓ Tu hoja no se toca.": "Registrert i appen ✓ Arket ditt røres ikke.",
+  "Quedará guardado en la app y se sumará a «{0}» en el mes de la fecha. Tu hoja no se toca.": "Det lagres i appen og legges til «{0}» i måneden for datoen. Arket ditt røres ikke.",
   "Hoja aprobada ✓": "Ark godkjent ✓",
   "No se ha podido aprobar": "Kunne ikke godkjenne",
   "Solicitud rechazada": "Forespørsel avvist",

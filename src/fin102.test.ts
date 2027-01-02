@@ -194,7 +194,7 @@ describe("bienvenida, presupuestos e historial", () => {
     expect(app).toContain("Sí, así es mi hoja");
     expect(app).toContain("confirmSheetInterpretation");
     expect(app).toContain("sheetNeedsConfirm && activeTab !== \"ajustes\"");
-    expect(app).toContain("const entryCanWrite = canWrite && !sheetReadOnly");
+    expect(app).toContain("const entryCanWrite = canWrite && !sheetNeedsConfirm");
   });
   test("aviso al pasarte del presupuesto y resumen", () => {
     const c = cat({ budgetCents: 10000,
@@ -342,7 +342,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.21");
+    expect(pkg.version).toBe("1.0.22");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as

@@ -154,7 +154,9 @@ export function App() {
   const sheetInterp = data?.sheetInterpretation ?? null;
   const sheetNeedsConfirm = sheetInterp?.needsConfirmation === true;
   const sheetReadOnly = sheetInterp?.readOnly === true;
-  const entryCanWrite = canWrite && !sheetReadOnly && !sheetNeedsConfirm;
+  // Rocío 2027-01-02: hoja solo lectura no esconde «+ Apuntar»:
+  // se apunta en la app y se suma encima, sin tocar su hoja.
+  const entryCanWrite = canWrite && !sheetNeedsConfirm;
   const availableYears = data?.availableYears ?? data?.sheet?.availableYears
     ?? data?.sheet?.years ?? [];
   const currentYear = new Date().getFullYear();
@@ -252,6 +254,11 @@ export function App() {
             {canWrite && !isOwner && (
               <div role="status" className="rounded-[22px] bg-[#0284c7]/12 p-4 text-sm font-semibold">
                 {tr("Estás en «puede apuntar»: puedes apuntar y editar o deshacer tus apuntes. Exportar, conectar la hoja y cambiar categorías, presupuestos, metas o ajustes del hogar lo hace quien lo creó.")}
+              </div>
+            )}
+            {canWrite && sheetReadOnly && activeTab === "inicio" && (
+              <div role="status" className="rounded-[22px] bg-[#059669]/12 p-4 text-sm font-semibold">
+                {tr("Tu hoja se lee tal cual y no se toca. Lo que apuntes con «+ Apuntar» queda guardado en la app y se suma a tus números aquí.")}
               </div>
             )}
             {showingCached && cachedSnapshot?.savedAt && (
@@ -1822,7 +1829,9 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
       ? tr("Apunte corregido ✓")
       : res.duplicated
         ? tr("Ya estaba apuntado (no se ha duplicado)")
-        : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : tr("Apuntado ✓"));
+        : data.mode === "sheet" && data.sheetInterpretation?.readOnly
+          ? tr("Apuntado en la app ✓ Tu hoja no se toca.")
+          : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : tr("Apuntado ✓"));
     },
     onError: (e) => setError(friendlyErrorMessage(
       e instanceof Error ? e.message : "",
@@ -1963,8 +1972,10 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
           )}
           {data.mode === "sheet" && (
             <p className="rounded-2xl bg-[var(--surface-2)] p-3 text-sm font-semibold">
-              
-{tr("Se sumará a «")}{category.name}{tr("» en tu hoja, en el mes de la fecha. Las fórmulas de tu hoja no se tocan.")}</p>
+              {data.sheetInterpretation?.readOnly
+                ? tr("Quedará guardado en la app y se sumará a «{0}» en el mes de la fecha. Tu hoja no se toca.", [category.name])
+                : <>{tr("Se sumará a «")}{category.name}{tr("» en tu hoja, en el mes de la fecha. Las fórmulas de tu hoja no se tocan.")}</>}
+            </p>
           )}
           {warnings.length > 0 && (
             <div role="alert" className="space-y-1 rounded-[22px] bg-[#d97706]/14 p-4">
