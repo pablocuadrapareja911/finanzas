@@ -22,8 +22,9 @@
          primera petición de datos no pague la conexión entera. -->
     <link rel="preconnect" href="https://finanzas-server-axfi.onrender.com" crossorigin />
     <link rel="dns-prefetch" href="https://finanzas-server-axfi.onrender.com" />
-    <link rel="preconnect" href="https://accounts.google.com" crossorigin />
-    <script src="https://accounts.google.com/gsi/client" async></script>
+    <!-- «Entrar con Google» (GSI) ya no se descarga al abrir: solo
+         lo pide la pantalla de acceso si hace falta (auth-screen).
+         Quien ya tiene sesión no paga esa descarga ni ese parseo. -->
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>

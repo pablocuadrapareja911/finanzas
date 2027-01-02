@@ -6,6 +6,10 @@ import { tr, trServer } from "./i18n";
 import type {
   AccessLevel, Category, Dashboard, Entry, FinKind, MonthData,
 } from "./types";
+export {
+  isSessionExpiredAt, parseSessionExpiry, readSessionExpiry,
+  sessionCookieMaxAge,
+} from "./api-helpers";
 
 // ---------- Importes según contexto ----------
 /** Negativo solo en gastos (devolución). Ingreso/ahorro: positivo. */
@@ -343,45 +347,3 @@ export function registrationErrorMessage(
   }
   return msg ? trServer(msg) : tr("No se ha podido crear la cuenta. Vuelve a intentarlo.");
 }
-
-// ---------- Caducidad absoluta de sesión ----------
-/** ms / s / ISO -> ms desde epoch, o null si no se entiende. */
-export function parseSessionExpiry(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    // Segundos (10 dígitos) o milisegundos (13).
-    return value < 10_000_000_000 ? Math.round(value * 1000) : Math.round(value);
-  }
-  if (typeof value === "string" && value.trim()) {
-    const asNumber = Number(value);
-    if (Number.isFinite(asNumber) && asNumber > 0) return parseSessionExpiry(asNumber);
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-}
-
-/** Saca la caducidad absoluta de una respuesta de auth/me, si viene. */
-export function readSessionExpiry(res: unknown): number | null {
-  if (typeof res !== "object" || res === null) return null;
-  const r = res as Record<string, unknown>;
-  const session = typeof r.session === "object" && r.session !== null
-    ? r.session as Record<string, unknown> : null;
-  return parseSessionExpiry(r.sessionExpiresAt)
-    ?? parseSessionExpiry(r.session_expires_at)
-    ?? parseSessionExpiry(session?.expiresAt)
-    ?? parseSessionExpiry(session?.absoluteExpiresAt)
-    ?? parseSessionExpiry(r.absoluteExpiresAt)
-    ?? parseSessionExpiry(r.expiresAt);
-}
-
-/** Max-Age de la cookie espejo: nunca más allá de la caducidad. */
-export function sessionCookieMaxAge(
-  expiresAtMs: number | null, nowMs: number, ttlSeconds: number,
-): number {
-  if (!expiresAtMs) return ttlSeconds;
-  const remaining = Math.floor((expiresAtMs - nowMs) / 1000);
-  return Math.max(0, Math.min(ttlSeconds, remaining));
-}
-export const isSessionExpiredAt = (
-  expiresAtMs: number | null, nowMs: number,
-): boolean => expiresAtMs !== null && expiresAtMs <= nowMs;

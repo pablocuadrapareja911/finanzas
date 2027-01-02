@@ -82,9 +82,19 @@ const walk = async (dir) => {
   }
 };
 await walk(WWW_DIR);
-const names = files
+// El mini tutorial NO viaja en el paquete OTA (2027-01-02): pesa
+// 597 KB —más de la mitad de cada actualización— y se mira una vez.
+// Sigue publicado en la web oficial y la app enlaza allí
+// (TUTORIAL_URL en App.tsx). La web y la APK lo conservan tal cual;
+// solo el zip OTA lo deja fuera.
+const OTA_EXCLUDED = new Set(["tutorial.html"]);
+const allNames = files
   .map((p) => relative(WWW_DIR, p).split(sep).join("/"))
   .sort();
+const names = allNames.filter((n) => !OTA_EXCLUDED.has(n));
+for (const n of allNames) {
+  if (OTA_EXCLUDED.has(n)) console.log(`  fuera del OTA: ${n} (se sirve desde la web oficial)`);
+}
 if (!names.includes("index.html")) {
   throw new Error("make-ota: www/ sin index.html en la raíz; no es un paquete válido.");
 }

@@ -14,7 +14,8 @@ function trKeysInSource(): Set<string> {
   const dir = new URL(".", import.meta.url).pathname;
   for (const file of readdirSync(dir)) {
     if (!/\.(ts|tsx)$/.test(file) || file.endsWith(".test.ts")
-        || file === "i18n-dict.ts") continue;
+        || file === "i18n-dict.ts" || file === "i18n-en.ts"
+        || file === "i18n-no.ts") continue;
     const src = readFileSync(dir + file, "utf-8");
     for (const m of src.matchAll(/\btr\(("(?:[^"\\]|\\.)*")/g)) {
       keys.add(JSON.parse(m[1]!) as string);
@@ -24,7 +25,7 @@ function trKeysInSource(): Set<string> {
 }
 
 describe("diccionario completo", () => {
-  test("todo tr() literal tiene inglés y noruego", () => {
+  test("todo tr() literal tiene inglés y noruego", async () => {
     const missingEn: string[] = [];
     const missingNo: string[] = [];
     for (const key of trKeysInSource()) {
@@ -35,7 +36,7 @@ describe("diccionario completo", () => {
     expect(missingNo).toEqual([]);
   });
 
-  test("meses y grupos conocidos están traducidos", () => {
+  test("meses y grupos conocidos están traducidos", async () => {
     for (const name of [...MONTHS, ...MONTHS_SHORT]) {
       expect(EN[name]).toBeTruthy();
       expect(NO[name]).toBeTruthy();
@@ -50,7 +51,7 @@ describe("diccionario completo", () => {
     }
   });
 
-  test("las variables {0} coinciden en los tres idiomas", () => {
+  test("las variables {0} coinciden en los tres idiomas", async () => {
     const vars = (s: string) =>
       [...s.matchAll(/\{(\d+)\}/g)].map((m) => m[1]).sort();
     for (const [es, en] of Object.entries(EN)) {
@@ -61,33 +62,33 @@ describe("diccionario completo", () => {
 });
 
 describe("traducción en uso", () => {
-  test("español intacto, inglés y noruego al elegirlos", () => {
-    setLang("es");
+  test("español intacto, inglés y noruego al elegirlos", async () => {
+    await setLang("es");
     expect(getLang()).toBe("es");
     expect(tr("Guardar")).toBe("Guardar");
     expect(localeTag()).toBe("es-ES");
-    setLang("en");
+    await setLang("en");
     expect(tr("Guardar")).toBe("Save");
     expect(tr("Idioma")).toBe("Language");
     expect(localeTag()).toBe("en-GB");
-    setLang("no");
+    await setLang("no");
     expect(tr("Guardar")).toBe("Lagre");
     expect(tr("Idioma")).toBe("Språk");
     expect(localeTag()).toBe("nb-NO");
-    setLang("es");
+    await setLang("es");
   });
 
-  test("variables y grupo propio sin tocar", () => {
-    setLang("en");
+  test("variables y grupo propio sin tocar", async () => {
+    await setLang("en");
     expect(tr("Ya estás en «{0}». Ahora veis las mismas finanzas. Tu hogar de antes sigue arriba, en «Tus hogares».", ["Casa"])).toContain("“Casa”");
     expect(trGroup("Casa")).toBe("Home");
     expect(trGroup("Mi grupo inventado")).toBe("Mi grupo inventado");
-    setLang("es");
+    await setLang("es");
     expect(trGroup("Casa")).toBe("Casa");
   });
 
-  test("mensajes del servidor: exactos, patrones y fragmentos", () => {
-    setLang("en");
+  test("mensajes del servidor: exactos, patrones y fragmentos", async () => {
+    await setLang("en");
     expect(trServer("Correo o contraseña incorrectos."))
       .toBe("Incorrect email or password.");
     expect(trServer("Categoría «Comida» recuperada."))
@@ -98,33 +99,33 @@ describe("traducción en uso", () => {
       .toBe("One tab per month (january, february); I put together each month's categories.");
     expect(trServer("No estoy seguro de si «X» es ingreso, gasto o ahorro; de momento lo cuento como gasto. ¿Es así?"))
       .toContain("count it as expense");
-    setLang("no");
+    await setLang("no");
     expect(trServer("Correo o contraseña incorrectos."))
       .toBe("Feil e-post eller passord.");
     expect(trServer("Ya tienes una categoría llamada «Comida» en este hogar. Usa esa o ponle otro nombre."))
       .toContain("«Comida»");
-    setLang("es");
+    await setLang("es");
     expect(trServer("Correo o contraseña incorrectos."))
       .toBe("Correo o contraseña incorrectos.");
   });
 
-  test("untranslate recupera el español para patrones internos", () => {
-    setLang("en");
+  test("untranslate recupera el español para patrones internos", async () => {
+    await setLang("en");
     expect(untranslate("Incorrect email or password."))
       .toBe("Correo o contraseña incorrectos.");
-    setLang("es");
+    await setLang("es");
   });
 
-  test("fechas y moneda según idioma, sin cambiar importes", () => {
-    setLang("es");
+  test("fechas y moneda según idioma, sin cambiar importes", async () => {
+    await setLang("es");
     expect(fmtDateKey("2026-12-31")).toBe("31/12/2026");
     expect(fmtFor("EUR")(150000)).toBe("1.500,00 €");
-    setLang("en");
+    await setLang("en");
     expect(fmtDateKey("2026-12-31")).toBe("31/12/2026");
     expect(fmtFor("EUR")(150000)).toBe("€1,500.00");
-    setLang("no");
+    await setLang("no");
     expect(fmtDateKey("2026-12-31")).toBe("31.12.2026");
     expect(fmtFor("EUR")(150000)).toBe("1 500,00 €");
-    setLang("es");
+    await setLang("es");
   });
 });

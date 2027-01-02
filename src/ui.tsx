@@ -1,9 +1,12 @@
 // Piezas visuales: número grande que rueda (rodillo de dígitos de
 // Suscripciones/Rema), tarjetas que entran y títulos de sección.
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  Component, lazy, useEffect, useState,
+  type ComponentType, type CSSProperties, type ReactNode,
+} from "react";
 import type { Currency } from "./types";
 import { fmtFor } from "./lib";
-import { useLang } from "./i18n";
+import { tr, useLang } from "./i18n";
 
 export function AnimatedMoney({ cents, currency, className }: {
   cents: number; currency: Currency; className?: string;
@@ -102,3 +105,49 @@ export const ICONS = {
   ajustes: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z",
   plus: "M12 5v14 M5 12h14",
 };
+
+/**
+ * Carga diferida con un reintento: las pantallas que no hacen falta
+ * al abrir (acceso, gráficas, cuenta…) van en archivos aparte y se
+ * piden solo cuando se ven. Si la petición falla una vez (red que
+ * parpadea), se reintenta sola antes de enseñar error.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function lazyWithRetry<T extends ComponentType<any>>(
+  load: () => Promise<{ default: T }>,
+) {
+  return lazy(async (): Promise<{ default: T }> => {
+    try {
+      return await load();
+    } catch {
+      await new Promise((r) => window.setTimeout(r, 600));
+      return load();
+    }
+  });
+}
+
+/** Si una parte cargada aparte no llega, mensaje claro y reintentar
+ *  (recargar), nunca una pantalla en blanco. */
+export class LazyBoundary extends Component<
+  { children: ReactNode }, { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex min-h-40 items-center justify-center px-6 py-10 text-center text-[var(--text)]">
+        <div className="max-w-sm">
+          <p role="alert" className="font-bold">
+            {tr("No se ha podido abrir esta parte de la app. Revisa tu conexión y reinténtalo.")}
+          </p>
+          <button type="button"
+            onClick={() => window.location.reload()}
+            className="spring mt-4 w-full rounded-full bg-[var(--accent)] px-6 py-3 font-bold text-white shadow-lg">
+            {tr("Reintentar")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+}

@@ -4,13 +4,20 @@
 // invitaciones de un solo uso, hoja, herencia del hogar y Google.
 import { fmtFor, parseAmount } from "./lib";
 import { validateEntryAmount } from "./fin101";
-import { tr, trServer, untranslate } from "./i18n";
+import { tr } from "./i18n";
 import type {
   Category, Currency, Dashboard, Entry, FinKind, Goal,
   HouseholdMember,
 } from "./types";
+import {
+  amountLimitError, friendlyErrorMessage, INVALID_INVITE_MESSAGE,
+  MAX_AMOUNT_CENTS,
+} from "./api-helpers";
+export {
+  amountLimitError, friendlyErrorMessage, googleLoginArgs,
+  INVALID_INVITE_MESSAGE, MAX_AMOUNT_CENTS,
+} from "./api-helpers";
 
-export const MAX_AMOUNT_CENTS = 100_000 * 100; // 100.000 €
 export const LARGE_AMOUNT_CENTS = 10_000 * 100; // confirmación extra
 
 const norm = (s: string): string => s.trim().toLowerCase()
@@ -18,10 +25,6 @@ const norm = (s: string): string => s.trim().toLowerCase()
   .replace(/\s+/g, " ");
 
 // ---------- Importes: validar en cliente, en español ----------
-export function amountLimitError(currency: Currency = "EUR"): string {
-  return tr("Ese importe es demasiado grande: el máximo por apunte es {0}. Revisa si sobra un cero.", [fmtFor(currency)(MAX_AMOUNT_CENTS)]);
-}
-
 /** Texto tecleado -> céntimos o error en español (nunca inglés ni
  *  «céntimos»): se valida ANTES de llamar a crear/guardar nada. */
 export function validateAmountText(
@@ -71,49 +74,7 @@ export function largeAmountWarning(
   return tr("Es un importe muy grande: {0}. ¿Seguro que no sobra un cero?", [fmtFor(currency)(Math.abs(cents))]);
 }
 
-/** Errores que vengan de fuera, en español y sin jerga: nada de
- *  inglés, nada de céntimos, nada de «servidor». */
-export function friendlyErrorMessage(
-  message: string | null | undefined, fallback: string,
-  currency: Currency = "EUR",
-): string {
-  const msg = untranslate((message ?? "").trim());
-  if (!msg) return fallback;
-  if (/too large|exceed|maximum|max amount|amount.*limit|10000000|10,?000,?000 cents/i.test(msg)) {
-    return amountLimitError(currency);
-  }
-  if (/invalid (amount|number)|amount (is )?required|must be (a )?number/i.test(msg)) {
-    return tr("Ese importe no se entiende. Escríbelo como 12,50 o 1.500.");
-  }
-  if (/invite|invitation/i.test(msg) && /invalid|expired|not found|used/i.test(msg)) {
-    return tr(INVALID_INVITE_MESSAGE);
-  }
-  if (/\bcents?\b|céntimos/i.test(msg)) {
-    // Un límite en céntimos se reescribe en euros; el resto, genérico.
-    const m = /(\d[\d.,]*)\s*(?:cents?|céntimos)/i.exec(msg);
-    if (m) {
-      const cents = Number(m[1]!.replace(/[.,]/g, ""));
-      if (Number.isFinite(cents) && cents > 0) {
-        return tr("Ese importe es demasiado grande: el máximo es {0}.", [fmtFor(currency)(cents)]);
-      }
-    }
-    return fallback;
-  }
-  if (/unknown action|not found|internal|interno|error 5\d\d|failed|unauthorized|forbidden/i.test(msg)) {
-    return fallback;
-  }
-  return trServer(msg
-    .replace(/el servidor está despertando/gi, "la app está tardando en abrir")
-    .replace(/el servidor gratuito puede tardar un poco en despertar/gi,
-      "puede tardar un poco en abrir la primera vez")
-    .replace(/en el servidor/gi, "en la app")
-    .replace(/del servidor/gi, "de la app")
-    .replace(/al servidor/gi, "a la app")
-    .replace(/\bservidor\b/gi, "app"));
-}
-
 // ---------- Hogar e invitación ----------
-export const INVALID_INVITE_MESSAGE = "Ese código no vale o ha caducado";
 export const REGISTER_INVITE_EXPLANATION =
   "Si te han invitado, al crear la cuenta con ese código entras "
   + "directamente en el hogar de quien te invitó y veréis las mismas "
@@ -652,12 +613,6 @@ export function googleAppRequestFromHash(
 export function googleAppReturnUrl(code: string, state: string): string {
   const params = new URLSearchParams({ code, state });
   return `finanzas://google-auth?${params.toString()}`;
-}
-export function googleLoginArgs(
-  idToken: string, inviteCode?: string,
-): { idToken: string; inviteCode?: string } {
-  const code = (inviteCode ?? "").trim().toUpperCase();
-  return code ? { idToken, inviteCode: code } : { idToken };
 }
 export function googleErrorMessage(
   message: string | null | undefined, code = "",

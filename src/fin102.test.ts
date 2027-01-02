@@ -34,6 +34,11 @@ const entry = (p: Partial<Entry>): Entry => ({
 });
 const src = (name: string) =>
   readFileSync(join(import.meta.dir, name), "utf8");
+// La cuenta vive en varios archivos desde la división por velocidad
+// (núcleo, acceso, cuenta, piezas compartidas): se leen juntos.
+const authSrc = (): string =>
+  ["auth.tsx", "auth-screen.tsx", "account-section.tsx", "auth-ui.tsx"]
+    .map((f) => src(f)).join("\n");
 
 describe("importes: validación en cliente, español y vista previa", () => {
   test("vista previa: «1,500» tecleado es 1,50 €", () => {
@@ -241,7 +246,7 @@ describe("metas e invitaciones y hoja", () => {
     expect(inviteExplanation("viewer")).toContain("solo mirar");
     expect(inviteExplanation("viewer")).toContain("un solo uso");
     expect(inviteExplanation("editor")).toContain("puede apuntar");
-    const auth = src("auth.tsx");
+    const auth = authSrc();
     expect(auth).toContain('"createInvite", { level: inviteLevel, rotate }');
     expect(auth).toContain("INVALID_INVITE_MESSAGE");
   });
@@ -301,7 +306,7 @@ describe("Entrar con Google: solo si está activado de verdad", () => {
       .toEqual({ idToken: "token123", inviteCode: "ABC" });
     expect(googleErrorMessage("invalid invite", "invalid_invite"))
       .toContain("Ese código no vale o ha caducado");
-    const auth = src("auth.tsx");
+    const auth = authSrc();
     expect(auth).toContain('"googleLogin"');
     expect(auth).toContain("accounts.google.com/gsi/client");
     expect(auth).toContain("Capacitor.isNativePlatform()");
@@ -321,7 +326,7 @@ describe("Entrar con Google en la APK (1.0.3, caso Pablo)", () => {
     expect(googleAppRequestFromHash("#googleApp=1&state=x")).toBeNull();
     expect(googleAppReturnUrl("codigo-largo-de-un-solo-uso", "estado-1"))
       .toBe("finanzas://google-auth?code=codigo-largo-de-un-solo-uso&state=estado-1");
-    const auth = src("auth.tsx");
+    const auth = authSrc();
     expect(auth).toContain("Continuar con Google");
     expect(auth).toContain("Browser.open");
     expect(auth).toContain('"googleLoginForApp"');
@@ -342,7 +347,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.29");
+    expect(pkg.version).toBe("1.0.30");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as
@@ -355,7 +360,7 @@ describe("versión y servidor propio", () => {
 
 describe("reconciliación cliente↔servidor 1.0.2 (QA)", () => {
   test("Google se pregunta a /health, no a una acción inexistente", () => {
-    const auth = src("auth.tsx");
+    const auth = authSrc();
     expect(auth).toContain("${SERVER_ORIGIN}/health");
     expect(auth).not.toContain('"authConfig"');
     expect(auth).not.toContain('"getAuthConfig"');
@@ -517,7 +522,7 @@ describe("decisiones code review: dueño, palabra, apuntes, foco", () => {
     expect(app).toContain("ConfirmWordDialog");
     expect(app).toContain("CONFIRM_WORDS.export");
     expect(app).toContain("CONFIRM_WORDS.restore");
-    const auth = src("auth.tsx");
+    const auth = authSrc();
     expect(auth).toContain("CONFIRM_WORDS.delete");
     expect(auth).toContain("googleOnly");
     // Google se re-renderiza al cambiar idioma.

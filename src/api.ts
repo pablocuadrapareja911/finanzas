@@ -13,10 +13,10 @@
 import type { Category, CountMode, Dashboard, FinKind, FinSettings, Goal, SheetStatus, Tab } from "./types";
 import { STARTUP_CACHE_KEY } from "./startup-cache";
 import {
-  isSessionExpiredAt, readSessionExpiry, sessionCookieMaxAge,
-} from "./fin101";
+  friendlyErrorMessage, isSessionExpiredAt, readSessionExpiry,
+  sessionCookieMaxAge,
+} from "./api-helpers";
 import type { AccessLevel } from "./types";
-import { friendlyErrorMessage } from "./fin102";
 import { getLang, tr } from "./i18n";
 
 declare const __SERVER_URL__: string | undefined;

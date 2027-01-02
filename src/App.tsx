@@ -2,21 +2,34 @@
 // Bonita, clara y sencilla: números grandes, un color vivo por
 // sección (paleta Home Stuff), pocas cosas por pantalla y apuntar
 // un gasto en dos toques (categoría en Inicio -> importe -> Guardar).
-import { Component, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Component, memo, Suspense, useCallback, useEffect, useMemo, useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, APP_VERSION } from "./api";
-import { AccountSection, useAuth } from "./auth";
+import { useAuth } from "./auth";
 import type { Category, CountMode, Dashboard, Entry, FinKind, Goal, PickerPrefs, Tab } from "./types";
 import { CategoryPicker, DEFAULT_PICKER } from "./picker";
 import {
   fmtFor, MONTHS, MONTHS_SHORT, newIdempotencyKey, PALETTE,
   parseAmount, SECTION_COLORS, todayKey,
 } from "./lib";
-import { AnimatedMoney, Card, Icon, ICONS, ProgressBar, SectionTitle } from "./ui";
 import {
-  ExpenseDonut, IncomeVsExpense, SavingsChart,
-} from "./charts";
+  AnimatedMoney, Card, Icon, ICONS, LazyBoundary, lazyWithRetry,
+  ProgressBar, SectionTitle,
+} from "./ui";
+// Gráficas y sección «Cuenta»: archivos aparte, solo se cargan al
+// abrir su pestaña (y en un hueco libre tras arrancar, ver main.tsx).
+const IncomeVsExpense = lazyWithRetry(() =>
+  import("./charts").then((m) => ({ default: m.IncomeVsExpense })));
+const ExpenseDonut = lazyWithRetry(() =>
+  import("./charts").then((m) => ({ default: m.ExpenseDonut })));
+const SavingsChart = lazyWithRetry(() =>
+  import("./charts").then((m) => ({ default: m.SavingsChart })));
+const AccountSection = lazyWithRetry(() =>
+  import("./account-section").then((m) => ({ default: m.AccountSection })));
 import {
   HOUSEHOLD_CHANGED_EVENT, ownerKeyFor, readActiveHouseholdId,
   readStartupSnapshot, writeStartupSnapshot,
@@ -52,6 +65,12 @@ import {
   fmtDateKey, LanguageSelector, localeTag, tr, trGroup, trServer, useLang,
 } from "./i18n";
 
+// El mini tutorial vive en la web oficial, no dentro del paquete
+// OTA: pesaba 597 KB (más de la mitad de cada actualización) y se
+// mira una vez. El enlace sigue siendo el mismo tutorial.
+const TUTORIAL_URL =
+  "https://pablocuadrapareja911.github.io/finanzas/tutorial.html";
+
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "inicio", label: "Inicio" }, { id: "meses", label: "Meses" },
   { id: "categorias", label: "Categorías" },
@@ -68,7 +87,7 @@ const GROUPS = ["Ingresos", "Ingresos X", "Ahorros", "Casa", "Transporte",
   "Salud", "Vida diaria", "Ocio", "Personal y Familiar", "Donación", "Otros"];
 
 export function App() {
-  useLang();
+  const { lang } = useLang();
   const { user, logout } = useAuth();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("inicio");
@@ -86,11 +105,14 @@ export function App() {
     catch { /* nada */ }
   };
   const flashTimer = useRef<number | undefined>(undefined);
-  const showFlash = (msg: string) => {
+  const showFlash = useCallback((msg: string) => {
     setFlash(msg);
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlash(""), 6500);
-  };
+  }, []);
+  const handleAdd = useCallback(
+    (c: Category | null, month?: number) => setAddFor({ category: c, month }),
+    []);
 
   // Carga inicial lenta (servidor dormido): salida visible con
   // Reintentar y Cerrar sesión, nunca colgado sin botones.
@@ -146,8 +168,9 @@ export function App() {
     return () => window.removeEventListener(HOUSEHOLD_CHANGED_EVENT, onChange);
   }, [queryClient, ownerKey]);
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  const invalidate = useCallback(() =>
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+  [queryClient]);
   // 1.0.29: en la APK el volver a primer plano no siempre dispara
   // el foco que escucha React Query; se refresca también a mano
   // al hacerse visible o recuperar el foco, como mucho una vez
@@ -172,7 +195,9 @@ export function App() {
     !data || data.settings.visibleSections.includes(t.id) || t.id === "ajustes");
   const activeTab = visibleTabs.some((t) => t.id === tab) ? tab : (visibleTabs[0]?.id ?? "ajustes");
   const currency = data?.settings.currency ?? "EUR";
-  const fmt = fmtFor(currency);
+  // fmt estable entre repintados: las filas memoizadas no se
+  // repintan si no cambia moneda ni idioma.
+  const fmt = useMemo(() => fmtFor(currency), [currency, lang]);
   const nowMonth = year === new Date().getFullYear()
     ? new Date().getMonth() + 1 : 12;
   const canWrite = canWriteDashboard(data);
@@ -320,23 +345,28 @@ export function App() {
             )}
             {activeTab === "inicio" && (
               <Inicio data={data} {...sectionProps}
-                onAdd={(c, month) => setAddFor({ category: c, month })} />
+                onAdd={handleAdd} />
             )}
             {activeTab === "meses" && (
               <Meses data={data} {...sectionProps}
-                onAdd={(c, month) => setAddFor({ category: c, month })} />
+                onAdd={handleAdd} />
             )}
             {activeTab === "categorias" && (
               <Categorias data={data} {...sectionProps}
-                onAdd={(c, month) => setAddFor({ category: c, month })} />
+                onAdd={handleAdd} />
             )}
             {activeTab === "graficas" && (
-              <>
-                <IncomeVsExpense months={data.months} currency={currency}
-                  currentMonth={nowMonth} />
-                <ExpenseDonut categories={data.categories} currency={currency} />
-                <SavingsChart months={data.months} currency={currency} />
-              </>
+              <LazyBoundary>
+                <Suspense fallback={(
+                  <Card><p role="status" className="py-8 text-center font-bold">
+                    {tr("Cargando…")}</p></Card>
+                )}>
+                  <IncomeVsExpense months={data.months} currency={currency}
+                    currentMonth={nowMonth} />
+                  <ExpenseDonut categories={data.categories} currency={currency} />
+                  <SavingsChart months={data.months} currency={currency} />
+                </Suspense>
+              </LazyBoundary>
             )}
             </>)}
             {activeTab === "ajustes" && (
@@ -352,7 +382,7 @@ export function App() {
         <div role="status" className="anim-rise fixed right-5 z-40 w-64 max-w-[calc(100vw-2.5rem)] rounded-[22px] bg-[#14141c] p-4 text-white shadow-2xl"
           style={{ bottom: "calc(11.75rem + env(safe-area-inset-bottom, 0px))" }}>
           <p className="font-extrabold">{tr("Aquí apuntas gastos e ingresos")}</p>
-          <a href="./tutorial.html" target="_blank" rel="noreferrer"
+          <a href={TUTORIAL_URL} target="_blank" rel="noreferrer"
             className="mt-1 block font-bold text-[#a5b4fc] underline">
             {tr("Ver el mini tutorial")}</a>
           <button type="button" onClick={dismissApuntarHint}
@@ -660,12 +690,21 @@ function AjustesSinPanel({ error, year, onFlash, invalidate, onRetry,
           
 {tr("MoneyFlow v")}{APP_VERSION}</p>
       </Card>
-      <AccountSection onFlash={onFlash} />
+      <LazyBoundary>
+        <Suspense fallback={(
+          <Card><p role="status" className="py-8 text-center font-bold">
+            {tr("Cargando…")}</p></Card>
+        )}>
+          <AccountSection onFlash={onFlash} />
+        </Suspense>
+      </LazyBoundary>
     </>
   );
 }
 
-function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, onEdit }: {
+// Memoizada: teclear en el buscador del historial o repintar la
+// pantalla no vuelve a pintar cada apunte si no ha cambiado.
+const EntryRow = memo(function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, onEdit }: {
   entry: Entry; fmt: Fmt; canWrite: boolean;
   meId: number | string | null; isOwner: boolean;
   onFlash: (m: string) => void; invalidate: () => Promise<unknown>;
@@ -775,7 +814,7 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
       )}
     </li>
   );
-}
+});
 
 function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }: {
   data: Dashboard; fmt: Fmt; onFlash: (m: string) => void;
@@ -801,6 +840,9 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<Entry | null>(null);
   const shown = entries ?? data.entries;
+  const rowInvalidate = useCallback(async () => {
+    setEntries(null); await invalidate();
+  }, [invalidate]);
   const load = async (offset: number, q: string) => {
     setLoading(true);
     try {
@@ -867,9 +909,7 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
           {shown.map((e) => (
             <EntryRow key={e.id} entry={e} fmt={fmt} canWrite={canWrite}
               meId={meId} isOwner={isOwner} onFlash={onFlash}
-              invalidate={async () => {
-                setEntries(null); await invalidate();
-              }}
+              invalidate={rowInvalidate}
               onEdit={setEditing} />
           ))}
         </ul>
@@ -942,7 +982,13 @@ function FilteredEntries({ data, fmt, onFlash, invalidate, canWrite,
     // Solo al montar: el padre remonta con key al cambiar mes/categoría.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []);
-  const refresh = async () => { await invalidate(); await load(0); };
+  // refresh estable para las filas memoizadas; load va por ref
+  // porque filter/listArgs llegan nuevos en cada repintado del padre.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const refresh = useCallback(async () => {
+    await invalidate(); await loadRef.current(0);
+  }, [invalidate]);
   if (shown.length === 0) {
     return (<>
       <p className="mt-3 text-[var(--dim)]">
@@ -1141,7 +1187,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
             <li>{tr("Elige la categoría")}</li>
             <li>{tr("Pon el importe y la fecha, y guarda")}</li>
           </ol>
-          <a href="./tutorial.html" target="_blank" rel="noreferrer"
+          <a href={TUTORIAL_URL} target="_blank" rel="noreferrer"
             className="mt-3 block font-extrabold text-[#059669] underline">
             {tr("Ver el mini tutorial")}</a>
           <button type="button" onClick={() => {
@@ -3143,7 +3189,14 @@ function Ajustes({ data, fmt, onFlash, invalidate, isOwner }: {
           onCancel={() => setConfirmRestore(false)}
           onConfirm={(w) => restoreData.mutate(w)} />
       )}
-      <AccountSection onFlash={onFlash} />
+      <LazyBoundary>
+        <Suspense fallback={(
+          <Card><p role="status" className="py-8 text-center font-bold">
+            {tr("Cargando…")}</p></Card>
+        )}>
+          <AccountSection onFlash={onFlash} />
+        </Suspense>
+      </LazyBoundary>
     </>
   );
 }

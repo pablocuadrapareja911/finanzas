@@ -10,11 +10,16 @@
 // La elección se guarda en este dispositivo (localStorage) y viaja
 // al servidor en cada llamada (`lang`) solo para que los correos
 // salgan en ese idioma. No toca cuentas ni datos.
+//
+// Velocidad (2027-01-02): cada diccionario va en su archivo
+// (i18n-en.ts / i18n-no.ts) y solo se carga si se elige ese idioma.
+// En español no se descarga ni se parsea ninguno; al abrir en
+// inglés/noruego, main.tsx espera a su diccionario antes de pintar
+// para que nunca se vea un flash en español.
 import {
   createContext, useCallback, useContext, useEffect, useState,
   type ReactNode,
 } from "react";
-import { EN, NO, SERVER_FRAGMENTS, SERVER_PATTERNS } from "./i18n-dict";
 
 export type Lang = "es" | "en" | "no";
 export const LANGS: Array<{ id: Lang; label: string }> = [
@@ -44,15 +49,56 @@ export const getLang = (): Lang => currentLang;
 export const localeTag = (lang: Lang = currentLang): string =>
   lang === "en" ? "en-GB" : lang === "no" ? "nb-NO" : "es-ES";
 
-export function setLang(lang: Lang): void {
-  if (!isLang(lang) || lang === currentLang) {
-    if (isLang(lang)) {
-      try { window.localStorage.setItem(LANG_KEY, lang); } catch { /* nada */ }
-    }
+// ---------- Diccionarios bajo demanda ----------
+
+type LangPack = {
+  dict: Record<string, string>;
+  patterns: Array<[RegExp, string]>;
+  fragments: Array<[RegExp, string]>;
+};
+const packs: Partial<Record<Exclude<Lang, "es">, LangPack>> = {};
+const packLoading: Partial<Record<Exclude<Lang, "es">, Promise<void>>> = {};
+
+/** Carga el diccionario de un idioma (en español no hay nada que cargar). */
+export function preloadLang(lang: Lang): Promise<void> {
+  if (lang === "es" || packs[lang]) return Promise.resolve();
+  packLoading[lang] ??= (lang === "en"
+    ? import("./i18n-en")
+    : import("./i18n-no")
+  ).then((m) => {
+    packs[lang] = { dict: m.DICT, patterns: m.PATTERNS, fragments: m.FRAGMENTS };
+    // Si llegó después de pintar (arranque con espera agotada), la
+    // pantalla se repinta ya en su idioma sin tocar nada.
+    if (currentLang === lang) for (const fn of listeners) fn();
+  }).catch(() => {
+    // Sin diccionario se enseña el español (nunca un hueco) y el
+    // próximo intento vuelve a pedirlo.
+    delete packLoading[lang];
+  });
+  return packLoading[lang]!;
+}
+
+const currentPack = (): LangPack | null =>
+  currentLang === "es" ? null : packs[currentLang] ?? null;
+
+let reverseCache: Map<string, string> | null = null;
+let setLangSeq = 0;
+export async function setLang(lang: Lang): Promise<void> {
+  if (!isLang(lang)) return;
+  try { window.localStorage.setItem(LANG_KEY, lang); } catch { /* nada */ }
+  if (lang === currentLang) {
+    await preloadLang(lang);
+    for (const fn of listeners) fn();
     return;
   }
+  // Primero el diccionario y después el cambio: la pantalla pasa
+  // directa de un idioma a otro, sin textos a medias. Si se toca
+  // otro idioma mientras carga, manda el último toque.
+  const seq = ++setLangSeq;
+  await preloadLang(lang);
+  if (seq !== setLangSeq) return;
   currentLang = lang;
-  try { window.localStorage.setItem(LANG_KEY, lang); } catch { /* nada */ }
+  reverseCache = null;
   try {
     document.documentElement.lang = lang === "no" ? "nb" : lang;
     document.querySelector('meta[name="description"]')
@@ -67,10 +113,6 @@ const META_DESCRIPTION: Record<Lang, string> = {
   no: "Pengene dine gjort klare: inntekter, utgifter, sparing og fritid. Registrer en utgift med to trykk, uten regneark eller med Google-regnearket ditt.",
 };
 
-const DICTS: Record<Exclude<Lang, "es">, Record<string, string>> = {
-  en: EN, no: NO,
-};
-
 /**
  * Traduce un texto de la app. La clave es el español tal cual, con
  * {0}, {1}… para los valores. Si falta una traducción se enseña el
@@ -80,9 +122,8 @@ export function tr(
   es: string, vars?: Array<string | number | null | undefined>,
 ): string {
   let text = es;
-  if (currentLang !== "es") {
-    text = DICTS[currentLang][es] ?? es;
-  }
+  const pack = currentPack();
+  if (pack) text = pack.dict[es] ?? es;
   if (vars && vars.length > 0) {
     text = text.replace(/\{(\d+)\}/g, (_m, i: string) => {
       const v = vars[Number(i)];
@@ -108,8 +149,9 @@ const MONTHS_ES = [
  * entre «comillas» es nombre del usuario o de su hoja y no se toca.
  */
 function translateCapture(value: string): string {
-  if (currentLang === "es") return value;
-  const dict = DICTS[currentLang];
+  const pack = currentPack();
+  if (!pack) return value;
+  const dict = pack.dict;
   if (KNOWN_GROUPS.has(value)) return dict[value] ?? value;
   const monthParts = value.split(", ").map((x) => x.trim().toLowerCase());
   if (monthParts.length > 0
@@ -122,8 +164,7 @@ function translateCapture(value: string): string {
   return value.split(/(«[^»]*»)/g).map((part) => {
     if (part.startsWith("«")) return part;
     let out = part;
-    for (const [re, en, no] of SERVER_FRAGMENTS) {
-      const template = currentLang === "en" ? en : no;
+    for (const [re, template] of pack.fragments) {
       out = out.replace(re, (_m, ...groups: unknown[]) =>
         template.replace(/\{(\d+)\}/g, (whole, i: string) =>
           String(groups[Number(i)] ?? whole)));
@@ -133,13 +174,13 @@ function translateCapture(value: string): string {
 }
 
 export function trServer(message: string): string {
-  if (currentLang === "es" || !message) return message;
-  const exact = DICTS[currentLang][message];
+  const pack = currentPack();
+  if (!pack || !message) return message;
+  const exact = pack.dict[message];
   if (exact !== undefined) return exact;
-  for (const [re, en, no] of SERVER_PATTERNS) {
+  for (const [re, template] of pack.patterns) {
     const m = re.exec(message);
     if (m) {
-      const template = currentLang === "en" ? en : no;
       return template.replace(/\{(\d+)\}/g, (whole, i: string) => {
         const captured = m[Number(i) + 1];
         return captured === undefined ? whole : translateCapture(captured);
@@ -165,16 +206,14 @@ export function fmtDateKey(dateKey: string): string {
  * se recupera el español original para que los patrones sigan
  * funcionando igual en los tres idiomas.
  */
-let reverseCache: Map<string, string> | null = null;
 export function untranslate(message: string): string {
-  if (currentLang === "es" || !message) return message;
+  const pack = currentPack();
+  if (!pack || !message) return message;
   if (!reverseCache) {
     reverseCache = new Map();
-    for (const dict of [EN, NO]) {
-      for (const [es, translated] of Object.entries(dict)) {
-        if (!reverseCache.has(translated)) {
-          reverseCache.set(translated, es);
-        }
+    for (const [es, translated] of Object.entries(pack.dict)) {
+      if (!reverseCache.has(translated)) {
+        reverseCache.set(translated, es);
       }
     }
   }
@@ -194,7 +233,7 @@ export const trGroup = (group: string): string =>
 
 const LangContext = createContext<{
   lang: Lang; setLang: (l: Lang) => void;
-}>({ lang: "es", setLang });
+}>({ lang: "es", setLang: (l) => { void setLang(l); } });
 
 export function LangProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(currentLang);
@@ -208,7 +247,7 @@ export function LangProvider({ children }: { children: ReactNode }) {
     } catch { /* nada */ }
     return () => { listeners.delete(fn); };
   }, []);
-  const choose = useCallback((l: Lang) => setLang(l), []);
+  const choose = useCallback((l: Lang) => { void setLang(l); }, []);
   return (
     <LangContext.Provider value={{ lang, setLang: choose }}>
       {children}
