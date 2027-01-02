@@ -118,6 +118,17 @@ describe("reconcileOtaBoot", () => {
     const { storage } = memStorage({ [OTA_PENDING_KEY]: "1.0.5" });
     expect(reconcileOtaBoot(storage, "1.0.4").blockedVersion).toBe("1.0.5");
   });
+  test("diferida aún sin probar: no se autobloquea en la sesión", () => {
+    const { storage } = memStorage(
+      { [OTA_PENDING_KEY]: "deferred:1.0.5" });
+    const r = reconcileOtaBoot(storage, "1.0.4");
+    expect(r.blockedVersion).toBeNull();
+    expect(r.deferredVersion).toBe("1.0.5");
+    // Y al arrancar ya con ella, se limpia.
+    const r2 = reconcileOtaBoot(storage, "1.0.5");
+    expect(r2.deferredVersion).toBeNull();
+    expect(storage.get(OTA_PENDING_KEY)).toBeNull();
+  });
 });
 
 describe("runOtaCheck", () => {
@@ -154,6 +165,12 @@ describe("runOtaCheck", () => {
     });
     const res = await runOtaCheck(d);
     expect(res.kind).toBe("deferred");
+    expect(d.calls).toEqual(["next:b1"]);
+    expect(d.storage.get(OTA_PENDING_KEY)).toBe("deferred:1.0.5");
+    // Segunda comprobación en la misma sesión: ni descarga otra
+    // vez ni bloquea la versión diferida.
+    const again = await runOtaCheck(d);
+    expect(again.kind).toBe("deferred");
     expect(d.calls).toEqual(["next:b1"]);
   });
 

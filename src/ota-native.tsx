@@ -157,8 +157,9 @@ export function OtaBanner() {
   return (
     <div
       role="status"
-      className="fixed inset-x-3 z-50 mx-auto max-w-md rounded-3xl bg-[#14141c] p-4 text-white shadow-xl"
-      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 92px)" }}
+      className={`fixed inset-x-3 z-50 mx-auto max-w-md rounded-3xl bg-[#14141c] p-4 text-white shadow-xl${
+        state.kind === "updating" ? " pointer-events-none" : ""}`}
+      style={{ top: "calc(env(safe-area-inset-top, 0px) + 12px)" }}
     >
       {state.kind === "updating" ? (
         <p className="text-sm font-semibold">{tr("Actualizando la app…")}</p>

@@ -632,3 +632,63 @@ export function groupSheetWarnings(warnings: string[]): {
     rest: warnings.filter((w) => !isTechnicalSheetWarning(w)),
   };
 }
+
+// ---------- 1.0.19: guardar sin duplicar ni saltar avisos ----------
+
+/**
+ * C2: confirmar un aviso exige un toque distinto tras verlo. Un
+ * doble toque o un Enter repetido en menos de 800 ms no confirma:
+ * la persona tiene que ver el aviso y tocar otra vez.
+ */
+export const WARNING_CONFIRM_MIN_MS = 800;
+export function warningConfirmReady(
+  shownAt: number | null, nowMs: number,
+): boolean {
+  return shownAt !== null && nowMs - shownAt >= WARNING_CONFIRM_MIN_MS;
+}
+
+export interface IdempotencyStore {
+  get(key: string): string | null;
+  set(key: string, value: string | null): void;
+}
+
+const IDEM_PREFIX = "finanzas-idem:";
+export const IDEMPOTENCY_TTL_MS = 10 * 60_000;
+
+/**
+ * C1: la clave de idempotencia de un apunte es estable ante
+ * reintento. Si guardar falló (o la hoja se cerró y se reabre con
+ * los mismos datos), se reutiliza la misma clave durante 10
+ * minutos y el servidor no duplica. Al guardar bien se limpia, así
+ * apuntar lo mismo otra vez a propósito sí crea otro apunte.
+ */
+export function stableIdempotencyKey(
+  store: IdempotencyStore,
+  fingerprint: string,
+  nowMs: number,
+  makeKey: () => string,
+): string {
+  const storageKey = IDEM_PREFIX + fingerprint;
+  try {
+    const raw = store.get(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { key?: unknown; at?: unknown };
+      if (typeof parsed.key === "string" && parsed.key
+        && typeof parsed.at === "number"
+        && nowMs - parsed.at < IDEMPOTENCY_TTL_MS) {
+        return parsed.key;
+      }
+    }
+  } catch { /* almacenamiento raro: clave nueva */ }
+  const key = makeKey();
+  try {
+    store.set(storageKey, JSON.stringify({ key, at: nowMs }));
+  } catch { /* sin almacenamiento: vale para este intento */ }
+  return key;
+}
+
+export function clearStableIdempotencyKey(
+  store: IdempotencyStore, fingerprint: string,
+): void {
+  try { store.set(IDEM_PREFIX + fingerprint, null); } catch { /* nada */ }
+}

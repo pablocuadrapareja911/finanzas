@@ -36,7 +36,8 @@ import {
   groupSheetWarnings, isFreshStart, isGoalAchieved, largeAmountWarning,
   PLAIN_SUM_WARNING,
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
-  quickCategories, RESTORE_BACKUP_WARNING, SAVINGS_EXPLANATION,
+  clearStableIdempotencyKey, quickCategories, RESTORE_BACKUP_WARNING,
+  SAVINGS_EXPLANATION, stableIdempotencyKey, warningConfirmReady,
   searchCategories, searchEntries, SETTINGS_SCOPE_TEXT,
   sheetOtherHouseholdName,
   sheetResultMessage, validateAmountText, validateCategoryDraft,
@@ -1355,7 +1356,7 @@ function AssignRowSheet({ category, currency, onClose, onDone }: {
   });
   return (
     <SheetShell title={tr("Poner «{0}» en tu hoja", [category.name])} color="#059669"
-      onClose={onClose}>
+      onClose={onClose} busy={save.isPending}>
       <div className="space-y-4">
         <p className="font-semibold">
           
@@ -1429,19 +1430,23 @@ class SheetErrorBoundary extends Component<
   }
 }
 
-function SheetShell({ title, color, onClose, children }: {
+function SheetShell({ title, color, onClose, children, busy = false }: {
   title: string; color: string; onClose: () => void;
   children: React.ReactNode;
+  /** 1.0.19 (C1): mientras guarda no se cierra: si fallara tras
+   * cerrar, el error quedaría invisible y reabrir duplicaría. */
+  busy?: boolean;
 }) {
   useLang();
   useBodyScrollLock(true);
+  const close = () => { if (!busy) onClose(); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !busy) onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, busy]);
   // Portal a <body>: la hoja NUNCA vive dentro de un contenedor con
   // transform (la animación de pestaña .anim-tab lo retiene con
   // fill both), porque un ancestro con transform convierte el
@@ -1452,18 +1457,20 @@ function SheetShell({ title, color, onClose, children }: {
   // Desde <body>, inset-0 es siempre la pantalla que se ve.
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
-      <button type="button" aria-label={tr("Cerrar")} onClick={onClose}
+      <button type="button" aria-label={tr("Cerrar")} onClick={close}
+        disabled={busy}
         className="sheet-backdrop anim-fade absolute inset-0 bg-black/45" />
       <div role="dialog" aria-modal="true" aria-label={title}
         className="sheet-panel anim-sheet relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[30px] bg-[var(--surface)] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-[30px]">
         <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-[var(--surface-2)]" />
-        <button type="button" aria-label={tr("Cerrar")} onClick={onClose}
-          className="spring absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface-2)] text-xl font-extrabold">
+        <button type="button" aria-label={tr("Cerrar")} onClick={close}
+          disabled={busy}
+          className="spring absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface-2)] text-xl font-extrabold disabled:opacity-40">
           ✕
         </button>
         <h2 className="mb-4 pr-12 text-2xl font-extrabold tracking-tight"
           style={{ color }}>{title}</h2>
-        <SheetErrorBoundary onClose={onClose}>{children}</SheetErrorBoundary>
+        <SheetErrorBoundary onClose={close}>{children}</SheetErrorBoundary>
       </div>
     </div>,
     document.body,
@@ -1493,7 +1500,11 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [confirmedWarnings, setConfirmedWarnings] = useState(false);
-  const idem = useRef(newIdempotencyKey());
+  const warningShownAt = useRef<number | null>(null);
+  const resetWarnings = () => {
+    setConfirmedWarnings(false);
+    warningShownAt.current = null;
+  };
   const currency = data.settings.currency;
   const fmt = fmtFor(currency);
   const cents = parseAmount(amount);
@@ -1515,6 +1526,20 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
   const yearWarning = otherYearWarning(date, data.year);
   if (yearWarning) warnings.push(yearWarning);
 
+  const idemStore = {
+    get: (k: string) => {
+      try { return window.sessionStorage.getItem(k); } catch { return null; }
+    },
+    set: (k: string, v: string | null) => {
+      try {
+        if (v) window.sessionStorage.setItem(k, v);
+        else window.sessionStorage.removeItem(k);
+      } catch { /* sin almacenamiento */ }
+    },
+  };
+  const idemFingerprint = () => [
+    category?.id ?? "", parseAmount(amount), date, note.trim(),
+  ].join("|");
   const save = useMutation({
     mutationFn: () => editing
       ? api.editEntry({
@@ -1523,18 +1548,27 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
         .then((r) => ({ entry: r.entry, duplicated: false }))
       : api.addEntry({
           categoryId: category!.id, amountCents: parseAmount(amount),
-          date, note: note.trim(), idempotencyKey: idem.current }),
-    onSuccess: (res) => onDone(editing
+          date, note: note.trim(),
+          idempotencyKey: stableIdempotencyKey(
+            idemStore, idemFingerprint(), Date.now(), newIdempotencyKey) }),
+    onSuccess: (res) => {
+      if (!editing) {
+        clearStableIdempotencyKey(idemStore, idemFingerprint());
+      }
+      onDone(editing
       ? tr("Apunte corregido ✓")
       : res.duplicated
         ? tr("Ya estaba apuntado (no se ha duplicado)")
-        : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : "Apuntado ✓"),
+        : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : "Apuntado ✓");
+    },
     onError: (e) => setError(friendlyErrorMessage(
       e instanceof Error ? e.message : "",
       editing ? tr("No se ha podido corregir el apunte. Vuelve a intentarlo.")
         : tr("No se ha podido apuntar. Vuelve a intentarlo."), currency)),
   });
   const submit = () => {
+    // C1/C2: Enter o doble toque mientras guarda no repite.
+    if (save.isPending) return;
     // Validar TODO en el cliente antes de crear/guardar nada.
     if (!category) { setError(tr("Elige una categoría.")); return; }
     const v = validateAmountText(amount, category.kind, currency);
@@ -1542,8 +1576,15 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     const dateError = validateEntryDate(date);
     if (dateError) { setError(dateError); return; }
     if (warnings.length > 0 && !confirmedWarnings) {
+      // Primer toque: se enseña el aviso y se apunta cuándo. La
+      // confirmación exige otro toque tras verlo (C2).
+      warningShownAt.current = Date.now();
       setConfirmedWarnings(true);
       setError("");
+      return;
+    }
+    if (warnings.length > 0
+      && !warningConfirmReady(warningShownAt.current, Date.now())) {
       return;
     }
     setError(""); save.mutate();
@@ -1554,7 +1595,8 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     <SheetShell title={editing
         ? tr("Editar apunte{0}", [category ? ` · ${category.icon} ${category.name}` : ""])
         : category ? `${category.icon} ${category.name}` : tr("Apuntar")}
-      color={category?.color ?? "#6366f1"} onClose={onClose}>
+      color={category?.color ?? "#6366f1"} onClose={onClose}
+      busy={save.isPending}>
       {!category ? (
         <div className="space-y-5">
           <div>
@@ -1579,7 +1621,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
               <p className="mb-2 font-extrabold">{tr(KIND_PLURAL[kind])}</p>
               <div className="grid grid-cols-3 gap-2">
                 {cats.map((c) => (
-                  <button key={c.id} type="button" onClick={() => setCategory(c)}
+                  <button key={c.id} type="button" onClick={() => { setCategory(c); resetWarnings(); }}
                     className="spring flex flex-col items-center gap-1 rounded-3xl bg-[var(--surface-2)] px-1 py-3">
                     <span className="text-2xl">{c.icon}</span>
                     <span className="line-clamp-2 text-center text-[13px] font-bold leading-tight">
@@ -1593,7 +1635,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
         </div>
       ) : (
         <div className="space-y-4">
-          <button type="button" onClick={() => setCategory(null)}
+          <button type="button" onClick={() => { setCategory(null); resetWarnings(); }}
             className="spring text-sm font-bold text-[#6366f1]">
             
 {tr("‹ Cambiar de categoría (")}{trGroup(category.group)})</button>
@@ -1603,7 +1645,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
 {tr("Importe *")} <span className="font-semibold">{tr("(obligatorio)")}</span></label>
             <input id="fin-amount" autoFocus inputMode="decimal" value={amount}
               required aria-required="true"
-              onChange={(e) => { setAmount(e.target.value); setConfirmedWarnings(false); }}
+              onChange={(e) => { setAmount(e.target.value); resetWarnings(); }}
               onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
               placeholder="0,00" className={`${inputCls} text-center !text-5xl font-extrabold`} />
             {preview && (
@@ -1613,11 +1655,14 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
             )}
             {category.kind === "expense" ? (
               <button type="button" aria-pressed={isRefund}
-                onClick={() => setAmount((a) => {
-                  const t = a.trim();
-                  return t.startsWith("-") || t.startsWith("−")
-                    ? t.slice(1) : `-${t || ""}`;
-                })}
+                onClick={() => {
+                  resetWarnings();
+                  setAmount((a) => {
+                    const t = a.trim();
+                    return t.startsWith("-") || t.startsWith("−")
+                      ? t.slice(1) : `-${t || ""}`;
+                  });
+                }}
                 className="spring mt-2 w-full rounded-2xl py-2.5 font-bold"
                 style={isRefund
                   ? { background: "#059669", color: "#fff" }
@@ -1635,7 +1680,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
               <label className={labelCls} htmlFor="fin-date">{tr("Fecha *")}</label>
               <input id="fin-date" type="date" value={date} required
                 aria-required="true"
-                onChange={(e) => { setDate(e.target.value); setConfirmedWarnings(false); }}
+                onChange={(e) => { setDate(e.target.value); resetWarnings(); }}
                 className={inputCls} />
             </div>
             <div>
@@ -1844,7 +1889,9 @@ function CategorySheet({ data, category, onClose, onDone }: {
   });
   return (
     <SheetShell title={category ? tr("Editar categoría") : tr("Nueva categoría")}
-      color={color} onClose={onClose}>
+      color={color} onClose={onClose}
+      busy={save.isPending || confirmInheritedSave.isPending
+        || rejectInherited.isPending || remove.isPending}>
       <div className="space-y-4">
         <div className="flex gap-3">
           <div className="w-24">

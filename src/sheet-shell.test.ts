@@ -32,7 +32,11 @@ describe("hojas/modales nunca bloquean en negro", () => {
   });
 
   test("salida siempre visible: ✕, fondo oscuro y Escape", () => {
-    expect(app).toContain('aria-label={tr("Cerrar")} onClick={onClose}');
+    expect(app).toContain('aria-label={tr("Cerrar")} onClick={close}');
+    // 1.0.19 (C1): mientras guarda no se cierra (error invisible
+    // y duplicado al reabrir); al terminar, salida normal.
+    expect(app).toContain("busy={save.isPending}");
+    expect(app).toContain("if (!busy) onClose()");
     expect(app).toContain("sheet-backdrop");
     expect(app).toContain('e.key === "Escape"');
   });

@@ -16,6 +16,7 @@ import {
   validateAmountText,
   validateCategoryDraft, validateGoalDraft, validateGoalMoveText,
   VIEWER_NO_EXPORT_MESSAGE,
+  clearStableIdempotencyKey, stableIdempotencyKey, warningConfirmReady,
 } from "./fin102";
 import type { Category, Dashboard, Entry, Goal, HouseholdMember } from "./types";
 
@@ -428,5 +429,40 @@ describe("avisos de hoja en llano (Rocío 2026-12-31)", () => {
     expect(app).toContain("PLAIN_SUM_WARNING");
     expect(app).toContain('tr("Ver detalle")');
     expect(app).not.toContain("❓ {trServer(q)}");
+  });
+});
+
+describe("1.0.19 guardar sin duplicar ni saltar avisos (C1/C2)", () => {
+  test("confirmar aviso exige toque distinto tras verlo", () => {
+    expect(warningConfirmReady(null, 10_000)).toBe(false);
+    expect(warningConfirmReady(1_000, 1_100)).toBe(false);
+    expect(warningConfirmReady(1_000, 1_799)).toBe(false);
+    expect(warningConfirmReady(1_000, 1_800)).toBe(true);
+  });
+  test("idempotencia estable ante reintento y limpia al guardar", () => {
+    const map = new Map<string, string>();
+    const store = {
+      get: (k: string) => map.get(k) ?? null,
+      set: (k: string, v: string | null) => {
+        if (v) map.set(k, v); else map.delete(k);
+      },
+    };
+    let n = 0;
+    const make = () => `clave-${++n}`;
+    const first = stableIdempotencyKey(store, "1|500|2026-01-01|", 0, make);
+    // Reabrir con los mismos datos reutiliza la clave: no duplica.
+    expect(stableIdempotencyKey(store, "1|500|2026-01-01|", 60_000, make))
+      .toBe(first);
+    // Otros datos, otra clave.
+    expect(stableIdempotencyKey(store, "1|600|2026-01-01|", 60_000, make))
+      .not.toBe(first);
+    // Guardado bien: se limpia y apuntar lo mismo crea otro apunte.
+    clearStableIdempotencyKey(store, "1|500|2026-01-01|");
+    expect(stableIdempotencyKey(store, "1|500|2026-01-01|", 61_000, make))
+      .not.toBe(first);
+    // Caducada la ventana, clave nueva.
+    const old = stableIdempotencyKey(store, "2|500|2026-01-01|", 0, make);
+    expect(stableIdempotencyKey(
+      store, "2|500|2026-01-01|", 11 * 60_000, make)).not.toBe(old);
   });
 });

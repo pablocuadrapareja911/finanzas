@@ -148,12 +148,30 @@ export interface OtaStorage {
   set(key: string, value: string | null): void;
 }
 
+export const OTA_DEFERRED_PREFIX = "deferred:";
+
 export const reconcileOtaBoot = (
   storage: OtaStorage,
   bundleVersion: string,
-): { blockedVersion: string | null } => {
+): { blockedVersion: string | null; deferredVersion: string | null } => {
   const pending = storage.get(OTA_PENDING_KEY);
-  if (pending) {
+  let deferredVersion: string | null = null;
+  if (pending?.startsWith(OTA_DEFERRED_PREFIX)) {
+    // 1.0.19: paquete diferido al próximo arranque. Aún no se ha
+    // probado: NO se bloquea en esta sesión (antes una segunda
+    // comprobación lo autobloqueaba sin haber arrancado nunca).
+    const version = pending.slice(OTA_DEFERRED_PREFIX.length);
+    if (isVersion(version)) {
+      if (version === bundleVersion) {
+        storage.set(OTA_PENDING_KEY, null);
+        storage.set(OTA_BLOCKED_KEY, null);
+      } else {
+        deferredVersion = version;
+      }
+    } else {
+      storage.set(OTA_PENDING_KEY, null);
+    }
+  } else if (pending) {
     storage.set(OTA_PENDING_KEY, null);
     if (pending === bundleVersion) {
       storage.set(OTA_BLOCKED_KEY, null);
@@ -162,7 +180,10 @@ export const reconcileOtaBoot = (
     }
   }
   const blocked = storage.get(OTA_BLOCKED_KEY);
-  return { blockedVersion: isVersion(blocked) ? blocked : null };
+  return {
+    blockedVersion: isVersion(blocked) ? blocked : null,
+    deferredVersion,
+  };
 };
 
 // --- Comprobación completa (con dependencias inyectadas) ---------------
@@ -204,7 +225,14 @@ export const runOtaCheck = async (deps: OtaDeps): Promise<OtaResult> => {
     ]);
     const manifest = parseOtaManifest(raw);
     if (!manifest) return { kind: "invalid-manifest" };
-    const { blockedVersion } = reconcileOtaBoot(deps.storage, current.bundleVersion);
+    const { blockedVersion, deferredVersion } =
+      reconcileOtaBoot(deps.storage, current.bundleVersion);
+    // Ya está descargado y esperando al próximo arranque: no se
+    // descarga otra vez ni se bloquea.
+    if (deferredVersion === manifest.version
+      && current.bundleVersion !== manifest.version) {
+      return { kind: "deferred", manifest };
+    }
     const decision = decideOta({
       manifest,
       bundleVersion: current.bundleVersion,
@@ -222,11 +250,13 @@ export const runOtaCheck = async (deps: OtaDeps): Promise<OtaResult> => {
     // arranca y el plugin vuelve atrás, al arrancar el viejo lo
     // bloquea y no hay bucle. Si aplicar fallara, el pendiente se
     // queda a propósito por la misma razón.
-    deps.storage.set(OTA_PENDING_KEY, decision.manifest.version);
     if (deps.now() - startedAt > OTA_APPLY_NOW_LIMIT_MS) {
       await deps.next(bundle.id);
+      deps.storage.set(OTA_PENDING_KEY,
+        OTA_DEFERRED_PREFIX + decision.manifest.version);
       return { kind: "deferred", manifest: decision.manifest };
     }
+    deps.storage.set(OTA_PENDING_KEY, decision.manifest.version);
     deps.onEvent?.("applying");
     await deps.set(bundle.id);
     return { kind: "applied", manifest: decision.manifest };
