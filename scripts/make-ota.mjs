@@ -91,7 +91,25 @@ const OTA_EXCLUDED = new Set(["tutorial.html"]);
 const allNames = files
   .map((p) => relative(WWW_DIR, p).split(sep).join("/"))
   .sort();
-const names = allNames.filter((n) => !OTA_EXCLUDED.has(n));
+// Assets viejos de versiones anteriores se acumulan en el repo
+// (el push no borra) y el OTA llegó a pesar 5,8 MB con 145
+// archivos (2027-01-02). Solo viajan los assets referenciados
+// desde index.html y, en cadena, desde esos JS/CSS.
+const referenced = new Set();
+const queue = ["index.html", "manifest.webmanifest"];
+while (queue.length) {
+  const name = queue.shift();
+  if (referenced.has(name) || !allNames.includes(name)) continue;
+  referenced.add(name);
+  if (!/\.(html|js|css|webmanifest)$/.test(name)) continue;
+  const text = await readFile(join(WWW_DIR, name), "utf8");
+  for (const m of text.matchAll(/assets\/[\w.-]+/g)) queue.push(m[0]);
+  for (const m of text.matchAll(/[\w-]+\.js/g)) queue.push(`assets/${m[0]}`);
+  for (const m of text.matchAll(/icons\/[\w.-]+/g)) queue.push(m[0]);
+}
+const names = allNames.filter((n) =>
+  !OTA_EXCLUDED.has(n)
+  && (!n.startsWith("assets/") || referenced.has(n)));
 for (const n of allNames) {
   if (OTA_EXCLUDED.has(n)) console.log(`  fuera del OTA: ${n} (se sirve desde la web oficial)`);
 }
