@@ -328,7 +328,7 @@ const SAFE_RETRY_ACTIONS = new Set([
 export async function callAction<T>(
   action: string,
   args: Record<string, unknown> = {},
-  opts: { retryDelaysMs?: number[] } = {},
+  opts: { retryDelaysMs?: number[]; timeoutMs?: number } = {},
 ): Promise<T> {
   const delays = SAFE_RETRY_ACTIONS.has(action)
     ? (opts.retryDelaysMs ?? [1_500]) : [];
@@ -338,7 +338,7 @@ export async function callAction<T>(
       await new Promise((r) => window.setTimeout(r, delays[attempt - 1]));
     }
     try {
-      return await callActionOnce<T>(action, args);
+      return await callActionOnce<T>(action, args, opts.timeoutMs);
     } catch (e) {
       lastError = e instanceof ApiError ? e : new ApiError(String(e));
       const transient = lastError.status === 0 || isTransientStatus(lastError.status);
@@ -348,7 +348,7 @@ export async function callAction<T>(
   throw lastError ?? new ApiError(tr("No se ha podido completar."));
 }
 
-async function callActionOnce<T>(action: string, args: Record<string, unknown>): Promise<T> {
+async function callActionOnce<T>(action: string, args: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
   const token = getSessionToken();
   const payload: Record<string, unknown> = { ...args };
   // Token solo por cabecera Authorization (1.0.7), no en el cuerpo.
@@ -358,7 +358,7 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
   const controller = new AbortController();
   // El servidor gratuito de Render se duerme: la primera petición puede
   // tardar ~1 minuto en despertar. Damos margen de sobra.
-  const timer = window.setTimeout(() => controller.abort(), 90_000);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     response = await fetch(SERVER_URL, {
       method: "POST",
@@ -459,8 +459,13 @@ async function callTolerant<T>(
 
 export const api = {
   listHouseholds: () => callAction<unknown>("listHouseholds", {}),
+  // 1.0.32: el panel no puede quedarse colgado minutos (90 s ×
+  // reintento interno × reintentos de React Query). Tope 30 s por
+  // intento y sin reintento interno: reintenta la pantalla una
+  // vez y, si no, Reintentar/automático con señal visible.
   getDashboard: (args: { year?: number; forceSheetRefresh?: boolean } = {}) =>
-    callAction<Dashboard>("getDashboard", { ...args }),
+    callAction<Dashboard>("getDashboard", { ...args },
+      { retryDelaysMs: [], timeoutMs: 30_000 }),
   addEntry: (args: { categoryId: number; amountCents: number; date: string;
     note?: string; idempotencyKey: string; allowAppOnly?: boolean }) =>
     callAction<{ entry: Dashboard["entries"][number]; duplicated: boolean }>(

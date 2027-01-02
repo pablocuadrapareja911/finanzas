@@ -91,7 +91,21 @@ export function App() {
   const { user, logout } = useAuth();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("inicio");
-  const [year, setYear] = useState(() => new Date().getFullYear());
+  // 1.0.32 (Rocío Android, 2027-01-02 19:26: «Abriendo tus
+  // finanzas…» sin cargar): se abre en el año de la copia
+  // guardada para pintarla al instante. Antes abría en el año
+  // nuevo (2027), la copia era de 2026 y no se pintaba nada
+  // mientras el servidor tardaba en responder.
+  const ownerKey = ownerKeyFor(user);
+  const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(
+    () => readActiveHouseholdId(window.localStorage, ownerKey));
+  const cachedSnapshot = useMemo(
+    () => readStartupSnapshot(
+      window.localStorage, ownerKey, activeHouseholdId),
+    [ownerKey, activeHouseholdId]);
+  const cached = cachedSnapshot?.dashboard;
+  const [year, setYear] = useState(
+    () => cached?.year ?? new Date().getFullYear());
   const [flash, setFlash] = useState("");
   const [addFor, setAddFor] = useState<
     { category: Category | null; month?: number } | null>(null);
@@ -117,17 +131,27 @@ export function App() {
   // Carga inicial lenta (servidor dormido): salida visible con
   // Reintentar y Cerrar sesión, nunca colgado sin botones.
   const [slowLoad, setSlowLoad] = useState(false);
-  const ownerKey = ownerKeyFor(user);
-  const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(
-    () => readActiveHouseholdId(window.localStorage, ownerKey));
-  const cachedSnapshot = useMemo(
-    () => readStartupSnapshot(
-      window.localStorage, ownerKey, activeHouseholdId),
-    [ownerKey, activeHouseholdId]);
-  const cached = cachedSnapshot?.dashboard;
+  // 1.0.32 (Pablo, 2027-01-02 19:25: «Le doy a reintentar y no
+  // pasa nada», datos de las 19:00): Reintentar marca este aviso
+  // para que la siguiente lectura salte también la caché de hoja
+  // del servidor (forceSheetRefresh), no solo la del cliente.
+  const forceNextDashboard = useRef(false);
   const query = useQuery({
     queryKey: ["dashboard", ownerKey, activeHouseholdId, year],
-    queryFn: () => api.getDashboard({ year }),
+    queryFn: () => {
+      const force = forceNextDashboard.current;
+      forceNextDashboard.current = false;
+      return api.getDashboard(
+        force ? { year, forceSheetRefresh: true } : { year });
+    },
+    // Aunque el navegador crea que no hay conexión (en iPhone
+    // puede quedarse así), Reintentar intenta de verdad: sin esto
+    // la lectura queda «en pausa» y el botón no hace nada visible.
+    networkMode: "always",
+    // Un solo reintento automático (antes 2, sumados al interno
+    // y al tope de 90 s dejaban la carga colgada minutos).
+    retry: 1,
+    retryDelay: 2_000,
     // 1.0.29 (Pablo, 2027-01-02: el cambio de la hoja tardaba en
     // verse): pinta al instante lo guardado (initialData) y
     // refresca por detrás SIEMPRE al abrir, al volver a primer
@@ -204,7 +228,7 @@ export function App() {
   const isOwner = isHouseholdOwner(data, user?.id ?? null);
   useEffect(() => {
     if (!query.isLoading || data) { setSlowLoad(false); return; }
-    const id = window.setTimeout(() => setSlowLoad(true), 6000);
+    const id = window.setTimeout(() => setSlowLoad(true), 4000);
     return () => window.clearTimeout(id);
   }, [query.isLoading, data]);
   const sheetInterp = data?.sheetInterpretation ?? null;
@@ -222,6 +246,58 @@ export function App() {
     ? Math.max(...availableYears, currentYear) + 1 : currentYear + 1;
   const showingCached = Boolean(data && cached && data === cached
     && (query.isError || query.dataUpdatedAt === 0));
+  // Reintentar de verdad (1.0.32): señal visible inmediata
+  // («Actualizando…» girando), cancela cualquier lectura colgada
+  // —antes el toque se unía a esa petición, que con reintentos
+  // podía tardar minutos sin que se viera nada—, refresca
+  // saltando cachés y, si falla, lo dice en llano.
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
+  const retryDashboard = useCallback(async () => {
+    if (retrying) return;
+    setRetrying(true);
+    setRetryError("");
+    forceNextDashboard.current = true;
+    try {
+      await queryClient.cancelQueries({
+        queryKey: ["dashboard", ownerKey, activeHouseholdId, year],
+      });
+      const result = await query.refetch();
+      if (result.isError) {
+        setRetryError(friendlyErrorMessage(
+          result.error instanceof Error ? result.error.message : "",
+          tr("No se ha podido actualizar. Comprueba tu conexión y vuelve a intentarlo.")));
+      } else {
+        showFlash(tr("Datos actualizados ✓"));
+      }
+    } catch {
+      setRetryError(tr(
+        "No se ha podido actualizar. Comprueba tu conexión y vuelve a intentarlo."));
+    } finally {
+      setRetrying(false);
+    }
+  }, [retrying, queryClient, ownerKey, activeHouseholdId, year,
+    query, showFlash]);
+  const retryButtonLabel = retrying || query.isFetching ? (
+    <span className="inline-flex items-center gap-2">
+      <span aria-hidden="true"
+        className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      {tr("Actualizando…")}
+    </span>
+  ) : tr("Reintentar");
+  // Si la primera lectura falló (p. ej. durante un despliegue) y
+  // la app se queda en primer plano, se reintenta sola cada 20 s
+  // en vez de quedarse con datos viejos hasta cerrar y abrir.
+  const queryIsError = query.isError;
+  const queryIsFetching = query.isFetching;
+  const refetchDashboard = query.refetch;
+  useEffect(() => {
+    if (!showingCached || !queryIsError || queryIsFetching) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refetchDashboard();
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [showingCached, queryIsError, queryIsFetching, refetchDashboard]);
   const sectionProps = {
     nowMonth, fmt, onFlash: showFlash, invalidate,
     canWrite: entryCanWrite, meId: user?.id ?? null, isOwner,
@@ -255,16 +331,19 @@ export function App() {
 
       <main className="mx-auto w-full max-w-3xl space-y-4 px-4 pb-32 pt-2">
         {query.isLoading && !data && (
-          <Card><p role="status" className="py-8 text-center text-lg font-bold">
+          <Card><p role="status" className="flex items-center justify-center gap-3 py-8 text-center text-lg font-bold">
+            <span aria-hidden="true"
+              className="h-6 w-6 animate-spin rounded-full border-[3px] border-current border-t-transparent" />
             {tr("Abriendo tus finanzas…")}</p>
             <p className="text-center text-sm text-[var(--dim)]">
               {tr("Puede tardar un poco en abrir la primera vez.")}</p>
             {slowLoad && (<>
               <p role="status" className="mt-3 text-center text-sm font-semibold">
                 {tr("Está tardando más de lo normal. Puedes esperar, reintentarlo o cerrar sesión.")}</p>
-              <button type="button" onClick={() => void query.refetch()}
-                className="spring mt-4 w-full rounded-2xl py-3 font-bold text-white"
-                style={{ background: "#6366f1" }}>{tr("Reintentar")}</button>
+              <button type="button" disabled={retrying} aria-live="polite"
+                onClick={() => void retryDashboard()}
+                className="spring mt-4 w-full rounded-2xl py-3 font-bold text-white disabled:opacity-70"
+                style={{ background: "#6366f1" }}>{retryButtonLabel}</button>
               <button type="button" onClick={() => void logout()}
                 className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
                 {tr("Cerrar sesión")}</button>
@@ -278,9 +357,13 @@ export function App() {
               {friendlyErrorMessage(
                 query.error instanceof Error ? query.error.message : "",
                 tr("Inténtalo otra vez."))}</p>
-            <button type="button" onClick={() => void query.refetch()}
-              className="spring mt-4 w-full rounded-2xl py-3 font-bold text-white"
-              style={{ background: "#6366f1" }}>{tr("Reintentar")}</button>
+            <button type="button" disabled={retrying} aria-live="polite"
+              onClick={() => void retryDashboard()}
+              className="spring mt-4 w-full rounded-2xl py-3 font-bold text-white disabled:opacity-70"
+              style={{ background: "#6366f1" }}>{retryButtonLabel}</button>
+            {retryError && (
+              <p role="alert" className="mt-2 text-sm font-bold">{retryError}</p>
+            )}
             <button type="button" onClick={() => setTab("ajustes")}
               className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
               {tr("Ir a Ajustes")}</button>
@@ -295,7 +378,7 @@ export function App() {
             year={year} onFlash={showFlash} invalidate={invalidate}
             meId={user?.id ?? null} activeHouseholdId={activeHouseholdId}
             onLogout={() => void logout()}
-            onRetry={() => void query.refetch()} />
+            onRetry={() => void retryDashboard()} />
         )}
         {data && (
           <div key={activeTab} className="anim-tab space-y-4">
@@ -322,9 +405,14 @@ export function App() {
                 
 {tr("Sin conexión o actualizando: datos de")}{" "}
                 {new Date(cachedSnapshot.savedAt).toLocaleString(localeTag())}{tr(". En cuanto el servidor responda se refrescan solos.")}
-              <button type="button" onClick={() => void query.refetch()}
-                className="spring ml-2 rounded-full bg-[var(--surface)] px-3 py-1 font-extrabold">
-                {tr("Reintentar")}</button>
+              <button type="button" disabled={retrying}
+                aria-live="polite"
+                onClick={() => void retryDashboard()}
+                className="spring ml-2 rounded-full bg-[var(--surface)] px-3 py-1 font-extrabold disabled:opacity-70">
+                {retryButtonLabel}</button>
+              {retryError && (
+                <p role="alert" className="mt-2 font-bold">{retryError}</p>
+              )}
 </div>
             )}
             {activeTab === "inicio" && (

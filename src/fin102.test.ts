@@ -347,7 +347,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.31");
+    expect(pkg.version).toBe("1.0.32");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as
@@ -527,5 +527,34 @@ describe("decisiones code review: dueño, palabra, apuntes, foco", () => {
     expect(auth).toContain("googleOnly");
     // Google se re-renderiza al cambiar idioma.
     expect(auth).toContain("config?.clientId, lang");
+  });
+});
+
+describe("Reintentar actualiza de verdad (Pablo, 2027-01-02 19:25)", () => {
+  test("señal inmediata, cancela lo colgado y salta cachés", () => {
+    const app = src("App.tsx");
+    // Señal visible al tocar: girando + «Actualizando…».
+    expect(app).toContain('tr("Actualizando…")');
+    expect(app).toContain("animate-spin");
+    // No se une a una lectura colgada: la cancela antes.
+    expect(app).toContain("cancelQueries");
+    // Salta la caché de hoja del servidor.
+    expect(app).toContain("forceSheetRefresh: true");
+    // Intenta aunque el navegador crea que no hay conexión.
+    expect(app).toContain('networkMode: "always"');
+    // Si falla, lo dice en llano; y reintenta solo cada 20 s.
+    expect(app).toContain("No se ha podido actualizar");
+    expect(app).toContain("20_000");
+    // El botón del aviso de datos viejos usa el reintento nuevo.
+    expect(app).not.toContain(
+      'onClick={() => void query.refetch()}');
+    // Carga inicial (Rocío Android 19:26): abre en el año de la
+    // copia guardada para pintarla al instante, un solo
+    // reintento automático y tope de 30 s por lectura.
+    expect(app).toContain("cached?.year ?? new Date().getFullYear()");
+    expect(app).toContain("retry: 1");
+    const api = src("api.ts");
+    expect(api).toContain("timeoutMs: 30_000");
+    expect(api).toContain("retryDelaysMs: []");
   });
 });
