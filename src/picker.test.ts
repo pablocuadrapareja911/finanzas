@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { materializePrefs, pickerSections } from "./picker";
 import type { Category } from "./types";
 
-const cat = (id: number, name: string, kind: Category["kind"]): Category => ({
-  id, name, kind, group: "", color: "#000", icon: "•", sheetRow: null,
+const cat = (id: number, name: string, kind: Category["kind"],
+  group = ""): Category => ({
+  id, name, kind, group, color: "#000", icon: "•", sheetRow: null,
   monthsCents: Array(12).fill(0), annualCents: 0, budgetCents: null,
 });
 const cats = [cat(1, "Comida", "expense"), cat(2, "Salario", "income"),
@@ -21,6 +22,46 @@ describe("selector personalizable 1.0.24", () => {
     expect(sections[1]!.cats.map((c) => c.name)).toEqual(["Cine", "Comida"]);
     expect(sections.flatMap((s) => s.cats.map((c) => c.id)))
       .not.toContain(4);
+  });
+  test("sin personalizar: apartados de la hoja como en la de Rocío", () => {
+    const rocio = [
+      cat(1, "Salario", "income", "Ingresos"),
+      cat(2, "Hipoteca / Alquiler", "expense", "Casa"),
+      cat(3, "Seguro de hogar", "expense", "Casa"),
+      cat(4, "Combustible / Gasolina", "expense", "Transporte"),
+      cat(5, "Viajes Extraordinarios", "expense", "Transporte"),
+      cat(6, "Gastos médicos", "expense", "Salud"),
+      cat(7, "Comida", "expense", "Vida diaria"),
+      cat(8, "Salir a comer", "expense", "Ocio"),
+      cat(9, "Membresías y suscripciones", "expense",
+        "Personal y Familiar"),
+      cat(10, "Fondo", "saving", "Ahorros"),
+    ];
+    const sections = pickerSections(rocio,
+      { layout: "grid", sections: [], hidden: [], favorites: [] });
+    expect(sections.map((s) => s.title)).toEqual(
+      ["Casa", "Transporte", "Salud", "Vida diaria", "Ocio",
+        "Personal y Familiar", "Ingresos", "Ahorros"]);
+    expect(sections[0]!.kind).toBe("expense");
+    expect(sections[0]!.cats.map((c) => c.name))
+      .toEqual(["Hipoteca / Alquiler", "Seguro de hogar"]);
+    expect(sections[1]!.cats.map((c) => c.name))
+      .toEqual(["Combustible / Gasolina", "Viajes Extraordinarios"]);
+  });
+  test("personalizado no se pisa y el resto sigue por apartado", () => {
+    const rocio = [
+      cat(2, "Hipoteca / Alquiler", "expense", "Casa"),
+      cat(4, "Combustible / Gasolina", "expense", "Transporte"),
+      cat(8, "Salir a comer", "expense", "Ocio"),
+    ];
+    const sections = pickerSections(rocio, {
+      layout: "list",
+      sections: [{ id: "dia", title: "Lo mío", categoryIds: [8, 2] }],
+      hidden: [], favorites: [4],
+    });
+    expect(sections.map((s) => s.title))
+      .toEqual(["Favoritas", "Lo mío", "Transporte"]);
+    expect(sections[1]!.cats.map((c) => c.id)).toEqual([8, 2]);
   });
   test("sin personalizar: por tipo, gastos primero", () => {
     const sections = pickerSections(cats,

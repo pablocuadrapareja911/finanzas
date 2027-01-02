@@ -1,6 +1,6 @@
 {
   "name": "finanzas",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "private": true,
   "description": "MoneyFlow de Pablo: app Android y web al un\u00edsono (misma www/), patr\u00f3n Home Stuff/Suscripciones.",
   "type": "module",

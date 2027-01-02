@@ -19,6 +19,9 @@ const KIND_PLURAL: Record<FinKind, string> = {
 
 export interface PickerSection {
   id: string; title: string; cats: Category[]; custom: boolean;
+  /** Tipo cuando el título es el apartado de la hoja (Casa…),
+   * para que se sepa si es gasto, ingreso o ahorro. */
+  kind?: FinKind;
 }
 
 /** Secciones a enseñar: favoritas, títulos propios en su orden y
@@ -47,12 +50,23 @@ export function pickerSections(
       out.push({ id: sec.id, title: sec.title, cats, custom: true });
     }
   }
+  // Por defecto, como la hoja de cada persona (Rocío, 2027-01-02):
+  // dentro de cada tipo, el apartado principal de la hoja (Casa,
+  // Transporte, Salud…) como título y sus subcategorías debajo, en
+  // el orden en que vienen de la hoja. Lo personalizado ya salió
+  // arriba y no se pisa; esto es solo lo que quede sin colocar.
   for (const kind of KIND_ORDER) {
-    const cats = usable.filter((c) =>
+    const rest = usable.filter((c) =>
       c.kind === kind && visible(c) && !placed.has(c.id));
-    if (cats.length) {
-      out.push({ id: `__kind_${kind}`, title: KIND_PLURAL[kind],
-        cats, custom: false });
+    const groups = new Map<string, Category[]>();
+    for (const c of rest) {
+      const group = c.group?.trim() || KIND_PLURAL[kind];
+      const list = groups.get(group) ?? [];
+      list.push(c); groups.set(group, list);
+    }
+    for (const [group, cats] of groups) {
+      out.push({ id: `__grp_${kind}_${group}`, title: group,
+        cats, custom: false, kind });
     }
   }
   return out;
@@ -177,7 +191,11 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
           <div key={sec.id}>
             <p className="mb-2 font-extrabold">
               {sec.id === "__fav" ? `⭐ ${tr("Favoritas")}`
-                : sec.custom ? sec.title : tr(sec.title)}</p>
+                : sec.custom ? sec.title : trGroup(sec.title)}
+              {!sec.custom && sec.kind && sec.title !== KIND_PLURAL[sec.kind] && (
+                <span className="ml-2 text-sm font-bold text-[var(--dim)]">
+                  {tr(KIND_PLURAL[sec.kind])}</span>
+              )}</p>
             {sectionCats(sec.cats)}
           </div>
         ))}
