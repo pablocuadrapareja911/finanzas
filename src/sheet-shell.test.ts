@@ -46,3 +46,13 @@ describe("hojas/modales nunca bloquean en negro", () => {
     expect(app).toContain("Algo ha fallado al abrir esta pantalla");
   });
 });
+
+describe("trampa de foco en modales", () => {
+  test("Tab circula, Escape cierra, foco entra y vuelve", () => {
+    expect(app).toContain('e.key !== "Tab"');
+    expect(app).toContain("nextFocusIndex(current, focusables.length, e.shiftKey)");
+    expect(app).toContain("previouslyFocused");
+    expect(app).toContain('aria-modal="true"');
+    expect(app).toContain("tabIndex={-1}");
+  });
+});

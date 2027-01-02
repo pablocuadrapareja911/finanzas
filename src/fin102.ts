@@ -125,7 +125,7 @@ export const inviteLevelLabel = (level: "editor" | "viewer"): string =>
 export function inviteExplanation(level: "editor" | "viewer"): string {
   return level === "viewer"
     ? tr("Entrará en este hogar en «solo mirar»: verá las finanzas pero no podrá apuntar, borrar ni descargar copias. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro.")
-    : tr("Entrará en este hogar en «puede apuntar»: verá las finanzas y podrá apuntar y deshacer lo suyo. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro.");
+    : tr("Entrará en este hogar en «puede apuntar»: verá las finanzas, podrá apuntar y editar o deshacer sus apuntes. Exportar, conectar la hoja y cambiar categorías, presupuestos, metas o ajustes del hogar lo hace quien lo creó. El código es de un solo uso y caduca: si se usa o pasa su fecha, habrá que crear otro.");
 }
 export function householdDisplayName(
   data: Dashboard | null | undefined,
@@ -157,18 +157,84 @@ export const REMEMBERED_LEVEL_EXPLANATION =
   + "una invitación nueva, entrarás con el nivel de esa invitación; "
   + "quien creó el hogar puede cambiarlo cuando quiera en esta lista.";
 
-// ---------- Copias: solo mirar nunca exporta ni se fabrica copia ----------
-export const canExportBackup = (canWrite: boolean): boolean => canWrite;
+// ---------- Dueño del hogar: lo sensible es solo suyo ----------
+// Decisión de Pablo (code review): «puede apuntar» apunta y edita
+// sus apuntes; exportar, conectar la hoja, categorías,
+// presupuestos, metas, ajustes del hogar, invitar y echar son de
+// quien creó el hogar. Sin dato claro de dueño, cerrado (nunca se
+// enseñan esos botones por si acaso): el servidor manda isOwner u
+// ownerId en el panel.
+export function isHouseholdOwner(
+  data: Pick<Dashboard, "isOwner" | "ownerId" | "myRole"> | null | undefined,
+  meId: number | string | null | undefined,
+): boolean {
+  if (!data) return false;
+  if (data.isOwner === true) return true;
+  if (data.ownerId !== null && data.ownerId !== undefined
+      && meId !== null && meId !== undefined) {
+    return String(data.ownerId) === String(meId);
+  }
+  return (data.myRole ?? "").trim().toLowerCase() === "owner";
+}
+
+/** ¿Se enseñan los números aunque la hoja esté pendiente de
+ *  confirmar? Quien no puede confirmar (solo mirar y puede
+ *  apuntar no dueño) sí los ve; el dueño confirma primero. */
+export const showsNumbersWhileSheetPending = (
+  needsConfirmation: boolean, isOwner: boolean,
+): boolean => !needsConfirmation || !isOwner;
+
+// ---------- Confirmación extra escribiendo una palabra ----------
+/** Palabra que hay que escribir, en español canónico (viaja al
+ *  servidor como confirmWord); en pantalla se enseña traducida y
+ *  se acepta cualquiera de las dos formas, sin acentos ni caso. */
+export const CONFIRM_WORDS = {
+  export: "EXPORTAR", restore: "RESTAURAR", delete: "BORRAR",
+} as const;
+export function confirmWordMatches(
+  input: string, words: string | string[],
+): boolean {
+  const clean = (v: string) => norm(v).replace(/\s+/g, "");
+  const typed = clean(input);
+  if (!typed) return false;
+  return (Array.isArray(words) ? words : [words])
+    .some((w) => clean(w) === typed);
+}
+
+// ---------- Apuntes por mes / categoría (Meses y Categorías) ----------
+export const entriesForMonth = (
+  entries: Entry[], year: number, month: number,
+): Entry[] => entries.filter((e) =>
+  e.date.startsWith(`${year}-${String(month).padStart(2, "0")}-`));
+export const entriesForCategory = (
+  entries: Entry[], categoryId: number,
+): Entry[] => entries.filter((e) => e.categoryId === categoryId);
+
+// ---------- Trampa de foco en modales ----------
+/** Siguiente índice al pulsar Tab dentro de un modal: circula
+ *  entre los enfocables; -1 si no hay ninguno. */
+export function nextFocusIndex(
+  current: number, count: number, shift: boolean,
+): number {
+  if (count <= 0) return -1;
+  if (current < 0) return shift ? count - 1 : 0;
+  return shift
+    ? (current - 1 + count) % count
+    : (current + 1) % count;
+}
+
+// ---------- Copias: solo el dueño exporta; sin copia fabricada ----------
+export const canExportBackup = (isOwner: boolean): boolean => isOwner;
 export const VIEWER_NO_EXPORT_MESSAGE =
-  "En «solo mirar» no se pueden descargar copias de las finanzas del "
-  + "hogar. Pídele la copia a quien puede apuntar.";
+  "Solo quien creó el hogar puede descargar copias de sus "
+  + "finanzas. Pídele la copia a esa persona.";
 /** Si la copia de la app se bloquea (p. ej. solo mirar), NO se hace
  *  una copia de reserva en el móvil: eso sería saltarse el bloqueo. */
 export function exportFailureMessage(
   error: { status?: number; code?: string; message?: string } | null,
-  canWrite: boolean,
+  isOwner: boolean,
 ): string {
-  if (!canWrite) return tr(VIEWER_NO_EXPORT_MESSAGE);
+  if (!isOwner) return tr(VIEWER_NO_EXPORT_MESSAGE);
   if (error && (error.status === 403 || /solo mirar|viewer|view only|kun se|bare se|forbidden|sin permiso/i.test(error.message ?? ""))) {
     return tr(VIEWER_NO_EXPORT_MESSAGE);
   }

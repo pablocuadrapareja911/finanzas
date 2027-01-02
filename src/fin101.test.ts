@@ -64,6 +64,9 @@ describe("niveles y deshacer", () => {
     expect(canUndoEntry(e, { id: 3, isOwner: true })).toBe(true);
     expect(canUndoEntry(e, { id: 2, canWrite: false })).toBe(false);
     expect(canUndoEntry({ undone: true, authorId: 2 }, { id: 2 })).toBe(false);
+    // Sin autor conocido: solo el dueño, no «puede apuntar».
+    expect(canUndoEntry({ undone: false }, { id: 2 })).toBe(false);
+    expect(canUndoEntry({ undone: false }, { id: 2, isOwner: true })).toBe(true);
   });
 });
 

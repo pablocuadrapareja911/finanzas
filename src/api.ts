@@ -469,7 +469,8 @@ export const api = {
     callAction<{ entry: Dashboard["entries"][number] }>("undoEntry", { ...args }),
   /** Historial completo 1.0.2: buscador + paginación, con
    *  createdByName («quién apuntó») en cada apunte. */
-  listEntries: (args: { query?: string; limit?: number; offset?: number } = {}) =>
+  listEntries: (args: { query?: string; limit?: number; offset?: number;
+    year?: number; month?: number; categoryId?: number } = {}) =>
     callAction<{ entries: Dashboard["entries"]; total?: number;
       hasMore?: boolean }>("listEntries", { ...args }),
   editEntry: (args: { entryId: number; categoryId?: number;
@@ -483,7 +484,8 @@ export const api = {
     callAction<{ ok: boolean; category?: Category; message?: string }>(
       "restoreCategory", { ...args, id: args.categoryId }),
   restoreBackup: (args: { backup: unknown; householdId?: number;
-    mode?: "replace" | "newHousehold"; confirmReplace?: boolean }) =>
+    mode?: "replace" | "newHousehold"; confirmReplace?: boolean;
+    confirmWord?: string }) =>
     callAction<{ ok: boolean; message?: string; complete?: boolean }>(
       "restoreBackup", { ...args }),
   /** Ajustes por usuario 1.0.2 (secciones visibles solo para ti);
@@ -566,11 +568,17 @@ export const api = {
   confirmSheetInterpretation: (args: { signature: string; year?: number }) =>
     callAction<{ ok: boolean; message: string }>(
       "confirmSheetInterpretation", { ...args }),
+  approveSheetConnection: (args: { requesterUserId?: number } = {}) =>
+    callAction<{ ok: boolean; status: string; message?: string }>(
+      "approveSheetConnection", { ...args }),
+  rejectSheetConnection: (args: { requesterUserId?: number } = {}) =>
+    callAction<{ ok: boolean; status: string; message?: string }>(
+      "rejectSheetConnection", { ...args }),
   disconnectSheet: (args: { userId?: number } = {}) =>
     callAction<{ ok: boolean; message?: string;
       alreadyDisconnected?: boolean }>("disconnectSheet", { ...args }),
   exportFinanzas: (args: { year?: number; allYears?: boolean;
-    includeEntries?: boolean } = {}) =>
+    includeEntries?: boolean; confirmWord?: string } = {}) =>
     // Servidor 1.0.1: copia completa siempre (complete + years);
     // allYears/includeEntries quedan como tolerancia ignorada.
     callAction<{ backup: string; complete?: boolean; scope?: string;

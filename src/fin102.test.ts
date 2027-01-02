@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   amountPreviewText, backupDownloadMessage, budgetWarningOnEntry,
-  budgetsSummary, canExportBackup, connectSheetWarning102,
+  budgetsSummary, canExportBackup, CONFIRM_WORDS, confirmWordMatches,
+  connectSheetWarning102, entriesForCategory, entriesForMonth,
   disconnectSheetWarning102, entryAuthorLabel, exportFailureMessage,
   friendlyErrorMessage, googleAppRequestFromHash, googleAppReturnUrl,
   googleAppWebUrl, googleErrorMessage, googleLoginArgs,
   groupForKind, groupSheetWarnings, heirCandidate, PLAIN_SUM_WARNING, householdDisplayName, inviteExplanation,
-  isFreshStart, isGoalAchieved, leaveOwnerWarning,
+  isFreshStart, isGoalAchieved, isHouseholdOwner, leaveOwnerWarning,
+  nextFocusIndex, showsNumbersWhileSheetPending,
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
   quickCategories, readGoogleConfig, searchCategories, searchEntries,
   sheetOtherHouseholdName, sheetResultMessage, shouldShowGoogleButton,
@@ -70,8 +72,8 @@ describe("importes: validación en cliente, español y vista previa", () => {
   });
 });
 
-describe("solo mirar: sin exportar y sin copia fabricada", () => {
-  test("viewer sin export", () => {
+describe("dueño: lo sensible solo suyo; sin copia fabricada", () => {
+  test("solo el dueño exporta (ni solo mirar ni puede apuntar)", () => {
     expect(canExportBackup(false)).toBe(false);
     expect(canExportBackup(true)).toBe(true);
     expect(exportFailureMessage(
@@ -83,7 +85,8 @@ describe("solo mirar: sin exportar y sin copia fabricada", () => {
   });
   test("la UI esconde exportar/restaurar y no fabrica copia en el móvil", () => {
     const app = src("App.tsx");
-    expect(app).toContain("canExportBackup(canWrite)");
+    expect(app).toContain("canExportBackup(isOwner)");
+    expect(app).not.toContain("canExportBackup(canWrite)");
     expect(app).not.toContain("buildClientExport");
     expect(app).toContain("NO se fabrica una copia de reserva");
   });
@@ -339,7 +342,7 @@ describe("versión y servidor propio", () => {
     const pkg = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "package.json"), "utf8")) as
       { version: string; scripts: { test: string } };
-    expect(pkg.version).toBe("1.0.20");
+    expect(pkg.version).toBe("1.0.21");
     expect(pkg.scripts.test).toContain("src/fin102.test.ts");
     const ota = JSON.parse(readFileSync(
       join(import.meta.dir, "..", "ota.config.json"), "utf8")) as
@@ -464,5 +467,60 @@ describe("1.0.19 guardar sin duplicar ni saltar avisos (C1/C2)", () => {
     const old = stableIdempotencyKey(store, "2|500|2026-01-01|", 0, make);
     expect(stableIdempotencyKey(
       store, "2|500|2026-01-01|", 11 * 60_000, make)).not.toBe(old);
+  });
+});
+
+describe("decisiones code review: dueño, palabra, apuntes, foco", () => {
+  test("isHouseholdOwner: isOwner, ownerId y cerrado sin dato", () => {
+    expect(isHouseholdOwner({ isOwner: true }, 2)).toBe(true);
+    expect(isHouseholdOwner({ ownerId: 2 }, 2)).toBe(true);
+    expect(isHouseholdOwner({ ownerId: 2 }, 3)).toBe(false);
+    expect(isHouseholdOwner({ isOwner: false, ownerId: 2 }, 3)).toBe(false);
+    expect(isHouseholdOwner({}, 2)).toBe(false);
+    expect(isHouseholdOwner(null, 2)).toBe(false);
+    expect(isHouseholdOwner({ myRole: "owner" }, null)).toBe(true);
+  });
+  test("solo mirar y puede apuntar ven números con hoja pendiente", () => {
+    expect(showsNumbersWhileSheetPending(true, false)).toBe(true);
+    expect(showsNumbersWhileSheetPending(true, true)).toBe(false);
+    expect(showsNumbersWhileSheetPending(false, true)).toBe(true);
+  });
+  test("palabra de confirmación sin caso ni acentos", () => {
+    expect(confirmWordMatches("exportar", CONFIRM_WORDS.export)).toBe(true);
+    expect(confirmWordMatches(" EXPORT ", ["EXPORT", "EXPORTAR"])).toBe(true);
+    expect(confirmWordMatches("borrar", CONFIRM_WORDS.restore)).toBe(false);
+    expect(confirmWordMatches("", CONFIRM_WORDS.delete)).toBe(false);
+  });
+  test("apuntes por mes y por categoría", () => {
+    const list = [
+      entry({ id: 1, date: "2026-12-01", categoryId: 1 }),
+      entry({ id: 2, date: "2026-11-30", categoryId: 1 }),
+      entry({ id: 3, date: "2026-12-15", categoryId: 2 }),
+      entry({ id: 4, date: "2025-12-15", categoryId: 1 }),
+    ];
+    expect(entriesForMonth(list, 2026, 12).map((e) => e.id)).toEqual([1, 3]);
+    expect(entriesForCategory(list, 1).map((e) => e.id)).toEqual([1, 2, 4]);
+  });
+  test("Tab circula dentro del modal", () => {
+    expect(nextFocusIndex(0, 3, false)).toBe(1);
+    expect(nextFocusIndex(2, 3, false)).toBe(0);
+    expect(nextFocusIndex(0, 3, true)).toBe(2);
+    expect(nextFocusIndex(-1, 3, false)).toBe(0);
+    expect(nextFocusIndex(-1, 3, true)).toBe(2);
+    expect(nextFocusIndex(0, 0, false)).toBe(-1);
+  });
+  test("UI: gestión solo dueño y apuntes en Meses/Categorías", () => {
+    const app = src("App.tsx");
+    expect(app).toContain("FilteredEntries");
+    expect(app).toContain('tr("Apuntes de {0}"');
+    expect(app).toContain("isOwner && data.mode === \"sheet\"");
+    expect(app).toContain("ConfirmWordDialog");
+    expect(app).toContain("CONFIRM_WORDS.export");
+    expect(app).toContain("CONFIRM_WORDS.restore");
+    const auth = src("auth.tsx");
+    expect(auth).toContain("CONFIRM_WORDS.delete");
+    expect(auth).toContain("googleOnly");
+    // Google se re-renderiza al cambiar idioma.
+    expect(auth).toContain("config?.clientId, lang");
   });
 });

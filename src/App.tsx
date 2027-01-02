@@ -29,17 +29,19 @@ import {
 } from "./fin101";
 import {
   amountPreviewText, backupDownloadMessage, budgetWarningOnEntry,
-  budgetsSummary, canExportBackup, connectSheetWarning102,
+  budgetsSummary, canExportBackup, CONFIRM_WORDS, confirmWordMatches,
+  connectSheetWarning102, entriesForCategory, entriesForMonth,
   CURRENCY_HOUSEHOLD_WARNING, disconnectSheetWarning102,
   entryAuthorLabel, exportFailureMessage, friendlyErrorMessage,
   GOALS_EXPLANATION, groupForKind, householdDisplayName,
-  groupSheetWarnings, isFreshStart, isGoalAchieved, largeAmountWarning,
+  groupSheetWarnings, isFreshStart, isGoalAchieved, isHouseholdOwner,
+  largeAmountWarning, nextFocusIndex,
   PLAIN_SUM_WARNING,
   needsLargeAmountConfirmation, otherYearWarning, parseBackupFile,
   clearStableIdempotencyKey, quickCategories, RESTORE_BACKUP_WARNING,
   SAVINGS_EXPLANATION, stableIdempotencyKey, warningConfirmReady,
   searchCategories, searchEntries, SETTINGS_SCOPE_TEXT,
-  sheetOtherHouseholdName,
+  sheetOtherHouseholdName, showsNumbersWhileSheetPending,
   sheetResultMessage, validateAmountText, validateCategoryDraft,
   validateGoalDraft, validateGoalMoveText, VIEWER_NO_EXPORT_MESSAGE,
   WELCOME_TEXT,
@@ -66,7 +68,7 @@ const GROUPS = ["Ingresos", "Ingresos X", "Ahorros", "Casa", "Transporte",
 
 export function App() {
   useLang();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("inicio");
   const [year, setYear] = useState(() => new Date().getFullYear());
@@ -89,6 +91,9 @@ export function App() {
     flashTimer.current = window.setTimeout(() => setFlash(""), 6500);
   };
 
+  // Carga inicial lenta (servidor dormido): salida visible con
+  // Reintentar y Cerrar sesión, nunca colgado sin botones.
+  const [slowLoad, setSlowLoad] = useState(false);
   const ownerKey = ownerKeyFor(user);
   const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(
     () => readActiveHouseholdId(window.localStorage, ownerKey));
@@ -140,6 +145,12 @@ export function App() {
   const nowMonth = year === new Date().getFullYear()
     ? new Date().getMonth() + 1 : 12;
   const canWrite = canWriteDashboard(data);
+  const isOwner = isHouseholdOwner(data, user?.id ?? null);
+  useEffect(() => {
+    if (!query.isLoading || data) { setSlowLoad(false); return; }
+    const id = window.setTimeout(() => setSlowLoad(true), 6000);
+    return () => window.clearTimeout(id);
+  }, [query.isLoading, data]);
   const sheetInterp = data?.sheetInterpretation ?? null;
   const sheetNeedsConfirm = sheetInterp?.needsConfirmation === true;
   const sheetReadOnly = sheetInterp?.readOnly === true;
@@ -155,10 +166,7 @@ export function App() {
     && (query.isError || query.dataUpdatedAt === 0));
   const sectionProps = {
     nowMonth, fmt, onFlash: showFlash, invalidate,
-    canWrite: entryCanWrite, meId: user?.id ?? null,
-    isOwner: data?.isOwner === true
-      || (data?.ownerId != null && user != null
-        && String(data.ownerId) === String(user.id)),
+    canWrite: entryCanWrite, meId: user?.id ?? null, isOwner,
   };
 
   return (
@@ -189,62 +197,86 @@ export function App() {
 
       <main className="mx-auto w-full max-w-3xl space-y-4 px-4 pb-32 pt-2">
         {query.isLoading && !data && (
-          <Card><p className="py-8 text-center text-lg font-bold">
-            
-{tr("Abriendo tus finanzas…")}</p>
+          <Card><p role="status" className="py-8 text-center text-lg font-bold">
+            {tr("Abriendo tus finanzas…")}</p>
             <p className="text-center text-sm text-[var(--dim)]">
-              
-{tr("Puede tardar un poco en abrir la primera vez.")}</p></Card>
+              {tr("Puede tardar un poco en abrir la primera vez.")}</p>
+            {slowLoad && (<>
+              <p role="status" className="mt-3 text-center text-sm font-semibold">
+                {tr("Está tardando más de lo normal. Puedes esperar, reintentarlo o cerrar sesión.")}</p>
+              <button type="button" onClick={() => void query.refetch()}
+                className="spring mt-4 w-full rounded-2xl py-3 font-bold text-white"
+                style={{ background: "#6366f1" }}>{tr("Reintentar")}</button>
+              <button type="button" onClick={() => void logout()}
+                className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
+                {tr("Cerrar sesión")}</button>
+            </>)}
+          </Card>
         )}
         {query.isError && !data && activeTab !== "ajustes" && (
           <Card color="#db2777">
             <p className="font-bold">{tr("No he podido cargar tus finanzas.")}</p>
             <p className="mt-1 text-sm text-[var(--dim)]">
-              {query.error instanceof Error ? query.error.message : tr("Inténtalo otra vez.")}</p>
+              {friendlyErrorMessage(
+                query.error instanceof Error ? query.error.message : "",
+                tr("Inténtalo otra vez."))}</p>
             <button type="button" onClick={() => void query.refetch()}
               className="spring mt-4 w-full rounded-2xl py-3 font-bold text-white"
               style={{ background: "#6366f1" }}>{tr("Reintentar")}</button>
             <button type="button" onClick={() => setTab("ajustes")}
               className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
-              
-{tr("Ir a Ajustes")}</button>
+              {tr("Ir a Ajustes")}</button>
+            <button type="button" onClick={() => void logout()}
+              className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
+              {tr("Cerrar sesión")}</button>
           </Card>
         )}
         {query.isError && !data && activeTab === "ajustes" && (
           <AjustesSinPanel
             error={query.error instanceof Error ? query.error.message : ""}
             year={year} onFlash={showFlash} invalidate={invalidate}
+            meId={user?.id ?? null} activeHouseholdId={activeHouseholdId}
+            onLogout={() => void logout()}
             onRetry={() => void query.refetch()} />
         )}
         {data && (
           <div key={activeTab} className="anim-tab space-y-4">
             <YearTabBanner data={data} onFlash={showFlash}
-              invalidate={invalidate} canWrite={canWrite} />
+              invalidate={invalidate} isOwner={isOwner} />
             {!canWrite && (
               <div role="status" className="rounded-[22px] bg-[#0284c7]/12 p-4 text-sm font-semibold">
                 
 {tr("Estás en modo «solo mirar» en este hogar: puedes verlo todo, pero no apuntar ni borrar. Quien creó el hogar puede cambiar tu nivel en Ajustes → Cuenta.")}
 </div>
             )}
+            {canWrite && !isOwner && (
+              <div role="status" className="rounded-[22px] bg-[#0284c7]/12 p-4 text-sm font-semibold">
+                {tr("Estás en «puede apuntar»: puedes apuntar y editar o deshacer tus apuntes. Exportar, conectar la hoja y cambiar categorías, presupuestos, metas o ajustes del hogar lo hace quien lo creó.")}
+              </div>
+            )}
             {showingCached && cachedSnapshot?.savedAt && (
               <div role="status" className="rounded-[22px] bg-[#d97706]/14 p-4 text-sm font-semibold">
                 
 {tr("Sin conexión o actualizando: datos de")}{" "}
                 {new Date(cachedSnapshot.savedAt).toLocaleString(localeTag())}{tr(". En cuanto el servidor responda se refrescan solos.")}
+              <button type="button" onClick={() => void query.refetch()}
+                className="spring ml-2 rounded-full bg-[var(--surface)] px-3 py-1 font-extrabold">
+                {tr("Reintentar")}</button>
 </div>
             )}
             {activeTab === "inicio" && (
               <SheetWarnings warnings={data.warnings
                 .filter((w) => w !== data.sheetError?.message)} />
             )}
-            {sheetNeedsConfirm && activeTab !== "ajustes" ? (
-              <SheetInterpretationCard data={data} canWrite={canWrite}
+            {sheetNeedsConfirm && activeTab !== "ajustes"
+              && !showsNumbersWhileSheetPending(sheetNeedsConfirm, isOwner) ? (
+              <SheetInterpretationCard data={data} isOwner={isOwner}
                 onFlash={showFlash} invalidate={invalidate}
                 onAjustes={() => setTab("ajustes")} />
             ) : (<>
-            {activeTab === "inicio" && sheetInterp
+            {activeTab !== "ajustes" && sheetInterp
               && sheetInterp.needsConfirmation && (
-              <SheetInterpretationCard data={data} canWrite={canWrite}
+              <SheetInterpretationCard data={data} isOwner={isOwner}
                 onFlash={showFlash} invalidate={invalidate}
                 onAjustes={() => setTab("ajustes")} compact />
             )}
@@ -253,8 +285,7 @@ export function App() {
                 onAdd={(c, month) => setAddFor({ category: c, month })} />
             )}
             {activeTab === "meses" && (
-              <Meses data={data} nowMonth={nowMonth} fmt={fmt}
-                canWrite={entryCanWrite}
+              <Meses data={data} {...sectionProps}
                 onAdd={(c, month) => setAddFor({ category: c, month })} />
             )}
             {activeTab === "categorias" && (
@@ -273,8 +304,7 @@ export function App() {
             {activeTab === "ajustes" && (
               <Ajustes key={`${data.householdId}-${data.year}`}
                 data={data} fmt={fmt} onFlash={showFlash}
-                invalidate={invalidate} canWrite={canWrite}
-                entryCanWrite={entryCanWrite} />
+                invalidate={invalidate} isOwner={isOwner} />
             )}
           </div>
         )}
@@ -372,9 +402,9 @@ function SheetWarnings({ warnings }: { warnings: string[] }) {
   </>);
 }
 
-function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
+function SheetInterpretationCard({ data, isOwner, onFlash, invalidate,
   onAjustes, compact = false }: {
-  data: Dashboard; canWrite: boolean; onFlash: (m: string) => void;
+  data: Dashboard; isOwner: boolean; onFlash: (m: string) => void;
   invalidate: () => Promise<unknown>; onAjustes: () => void;
   compact?: boolean;
 }) {
@@ -407,9 +437,11 @@ function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
           : tr("Así he entendido tu hoja")}
       </SectionTitle>
       <p className="font-semibold">
-        {interp.needsConfirmation
+        {interp.needsConfirmation && isOwner
           ? tr("¿Son estos tus números? Si están bien, confirma y a seguir.")
-          : tr("Tu hoja está leída y tus números salen en Inicio. No tienes que hacer nada.")}
+          : interp.needsConfirmation
+            ? tr("La hoja está pendiente de confirmar por quien creó el hogar. Mientras tanto puedes ver los números tal como están.")
+            : tr("Tu hoja está leída y tus números salen en Inicio. No tienes que hacer nada.")}
       </p>
       {(interp.understood.length > 0 || interp.questions.length > 0) && (
         <details className="mt-3">
@@ -425,7 +457,7 @@ function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
           )}
         </details>
       )}
-      {interp.needsConfirmation && interp.canConfirm && canWrite && (
+      {interp.needsConfirmation && interp.canConfirm && isOwner && (
         <button type="button" disabled={confirm.isPending}
           onClick={() => confirm.mutate()}
           className="spring mt-4 w-full rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50"
@@ -433,12 +465,11 @@ function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
           {confirm.isPending ? tr("Confirmando…") : tr("Sí, así es mi hoja")}
         </button>
       )}
-      {interp.needsConfirmation && interp.canConfirm && !canWrite && (
+      {interp.needsConfirmation && interp.canConfirm && !isOwner && (
         <p className="mt-3 font-semibold">
-          
-{tr("Pide a quien puede apuntar en este hogar que confirme cómo se lee la hoja.")}</p>
+          {tr("Pide a quien creó el hogar que confirme cómo se lee la hoja.")}</p>
       )}
-      {interp.needsConfirmation && !interp.canConfirm && (
+      {interp.needsConfirmation && !interp.canConfirm && isOwner && (
         <button type="button" onClick={onAjustes}
           className="spring mt-4 w-full rounded-2xl bg-[var(--surface-2)] py-3.5 font-extrabold">
           
@@ -449,9 +480,9 @@ function SheetInterpretationCard({ data, canWrite, onFlash, invalidate,
   );
 }
 
-function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
+function YearTabBanner({ data, onFlash, invalidate, isOwner }: {
   data: Dashboard; onFlash: (m: string) => void;
-  invalidate: () => Promise<unknown>; canWrite: boolean;
+  invalidate: () => Promise<unknown>; isOwner: boolean;
 }) {
   useLang();
   const missing = missingSheetYear(data);
@@ -462,8 +493,9 @@ function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
       onFlash(res.message ? trServer(res.message) : tr("Pestaña {0} creada en tu hoja ✓", [missing]));
       void invalidate();
     },
-    onError: (e) => onFlash(e instanceof Error ? e.message
-      : tr("No se ha podido crear la pestaña")),
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "",
+      tr("No se ha podido crear la pestaña"))),
   });
   const disconnect = useMutation({
     mutationFn: () => api.disconnectSheet(),
@@ -471,15 +503,16 @@ function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
       onFlash(res.message ? trServer(res.message) : tr("Hoja desconectada"));
       void invalidate();
     },
-    onError: (e) => onFlash(e instanceof Error ? e.message
-      : tr("No se ha podido desconectar la hoja")),
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "",
+      tr("No se ha podido desconectar la hoja"))),
   });
   if (missing === null && !sheetError) return null;
   const canCreate = missing !== null
     && sheetError?.code === "sheet_year_missing"
     && sheetError.canCreateYearTab;
-  const canDisconnect = sheetError?.canDisconnect === true
-    && (data.sheet.canDisconnect ?? canWrite);
+  const canDisconnect = isOwner && sheetError?.canDisconnect === true
+    && (data.sheet.canDisconnect ?? true);
   return (
     <div role="alert" className="anim-rise rounded-[22px] bg-[#d97706]/14 p-4">
       <p className="font-bold">
@@ -492,7 +525,7 @@ function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
         {sheetError
           ? tr(" El resto de la app sigue funcionando: metas, ajustes y apuntes están abajo.")
           : ""}</p>
-      {canCreate && (canWrite ? (
+      {canCreate && (isOwner ? (
         <button type="button" disabled={create.isPending}
           onClick={() => create.mutate()}
           className="spring mt-3 w-full rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
@@ -501,7 +534,7 @@ function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
       ) : (
         <p className="mt-2 text-sm font-semibold">
           
-{tr("Pide a quien puede apuntar que la cree desde Ajustes.")}</p>
+{tr("Pide a quien creó el hogar que la cree desde Ajustes.")}</p>
       ))}
       {canDisconnect && (
         <button type="button" disabled={disconnect.isPending}
@@ -513,11 +546,38 @@ function YearTabBanner({ data, onFlash, invalidate, canWrite }: {
   );
 }
 
-function AjustesSinPanel({ error, year, onFlash, invalidate, onRetry }: {
+function AjustesSinPanel({ error, year, onFlash, invalidate, onRetry,
+  meId, activeHouseholdId, onLogout }: {
   error: string; year: number; onFlash: (m: string) => void;
   invalidate: () => Promise<unknown>; onRetry: () => void;
+  meId: number | string | null; activeHouseholdId: string | null;
+  onLogout: () => void;
 }) {
   useLang();
+  // Sin panel no se sabe el nivel: crear la pestaña es gestión de
+  // la hoja, solo dueño. Se pregunta la lista de hogares; mientras
+  // no se sepa, el botón no sale.
+  const householdsQuery = useQuery({
+    queryKey: ["households-owner-check", activeHouseholdId],
+    queryFn: () => api.listHouseholds(),
+    staleTime: 60_000, retry: false,
+  });
+  const isOwner = (() => {
+    const res = householdsQuery.data as {
+      households?: Array<{ id?: unknown; isOwner?: unknown;
+        ownerId?: unknown }>;
+      activeHouseholdId?: unknown;
+    } | undefined;
+    const list = res?.households ?? [];
+    const active = list.find(
+      (h) => String(h.id) === String(activeHouseholdId))
+      ?? list.find((h) => String(h.id) === String(res?.activeHouseholdId))
+      ?? list[0];
+    if (!active) return false;
+    return active.isOwner === true
+      || (active.ownerId != null && meId != null
+        && String(active.ownerId) === String(meId));
+  })();
   // Ajustes accesible aunque el panel falle (p. ej. año sin pestaña).
   const missing = isMissingYearTabError(error) ?? year + 1;
   const create = useMutation({
@@ -526,8 +586,9 @@ function AjustesSinPanel({ error, year, onFlash, invalidate, onRetry }: {
       onFlash(res.message ? trServer(res.message) : tr("Pestaña {0} creada en tu hoja ✓", [missing]));
       void invalidate(); onRetry();
     },
-    onError: (e) => onFlash(e instanceof Error ? e.message
-      : tr("No se ha podido crear la pestaña")),
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "",
+      tr("No se ha podido crear la pestaña"))),
   });
   return (
     <>
@@ -535,19 +596,25 @@ function AjustesSinPanel({ error, year, onFlash, invalidate, onRetry }: {
         <SectionTitle color="#db2777">{tr("Ajustes")}</SectionTitle>
         <p className="font-semibold">
           
-{tr("El panel no ha podido cargar")}{error ? `: ${error}` : "."}</p>
+{tr("El panel no ha podido cargar")}{error ? `: ${friendlyErrorMessage(error, tr("Inténtalo otra vez."))}` : "."}</p>
         <p className="mt-1 text-sm text-[var(--dim)]">
           
-{tr("Si es porque falta la pestaña del año nuevo en tu hoja, créala aquí. Tu cuenta y tus hogares siguen abajo, en Ajustes.")}</p>
+{isOwner
+            ? tr("Si es porque falta la pestaña del año nuevo en tu hoja, créala aquí. Tu cuenta y tus hogares siguen abajo, en Ajustes.")
+            : tr("Tu cuenta y tus hogares siguen abajo, en Ajustes.")}</p>
+        {isOwner && (
         <button type="button" disabled={create.isPending}
           onClick={() => create.mutate()}
           className="spring mt-4 w-full rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50"
           style={{ background: "#059669" }}>
           {create.isPending ? tr("Creando…") : tr("Crear pestaña {0}", [missing])}</button>
+        )}
         <button type="button" onClick={onRetry}
           className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
-          
-{tr("Reintentar cargar el panel")}</button>
+          {tr("Reintentar cargar el panel")}</button>
+        <button type="button" onClick={onLogout}
+          className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold">
+          {tr("Cerrar sesión")}</button>
         <div className="mt-4"><LanguageSelector /></div>
         <p className="mt-3 text-center text-xs text-[var(--dim)]">
           
@@ -599,7 +666,7 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
         <span className="font-extrabold" style={{ color: d.color }}>
           {d.sign}{fmt(d.absCents)}{d.isRefund ? tr(" devolución") : ""}</span>
       </div>
-      {canWrite && (mineOrOwner || entry.createdBy == null) && (
+      {canWrite && mineOrOwner && (
         <div className="mt-2 flex flex-wrap gap-2 pl-[52px]">
           {!entry.undone && (
             <>
@@ -637,7 +704,7 @@ function EntryRow({ entry, fmt, canWrite, meId, isOwner, onFlash, invalidate, on
           )}
         </div>
       )}
-      {canWrite && !mineOrOwner && entry.createdBy != null && !entry.undone
+      {canWrite && !mineOrOwner && !entry.undone
         && canUndoEntry(entry, { id: meId, isOwner, canWrite }) === false && (
         <p className="mt-1 pl-[52px] text-xs text-[var(--dim)]">
           
@@ -740,6 +807,94 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
           }} />
       )}
     </Card>
+  );
+}
+
+/**
+ * Apuntes de un mes o de una categoría, con editar/deshacer igual
+ * que en Inicio (EntryRow + AddEntrySheet). Primero pinta los que
+ * ya vienen en el panel y luego pide el historial al servidor
+ * (con year/month/categoryId; si el servidor los ignora, se filtra
+ * aquí igual). «Solo mirar» los ve sin botones.
+ */
+function FilteredEntries({ data, fmt, onFlash, invalidate, canWrite,
+  meId, isOwner, filter, listArgs, emptyText }: {
+  data: Dashboard; fmt: Fmt; onFlash: (m: string) => void;
+  invalidate: () => Promise<unknown>; canWrite: boolean;
+  meId: number | string | null; isOwner: boolean;
+  filter: (e: Entry) => boolean;
+  listArgs: { year?: number; month?: number; categoryId?: number };
+  emptyText: string;
+}) {
+  useLang();
+  const [loaded, setLoaded] = useState<Entry[] | null>(null);
+  const [rawCount, setRawCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<Entry | null>(null);
+  const shown = loaded ?? data.entries.filter(filter);
+  const load = async (offset: number) => {
+    setLoading(true);
+    try {
+      const res = await api.listEntries({ limit: 100, offset, ...listArgs });
+      const mine = res.entries.filter(filter);
+      setLoaded((prev) => {
+        const base = offset === 0 ? [] : (prev ?? []);
+        const seen = new Set(base.map((e) => e.id));
+        return [...base, ...mine.filter((e) => !seen.has(e.id))];
+      });
+      setRawCount(offset + res.entries.length);
+      setHasMore(res.hasMore ?? res.entries.length >= 100);
+    } catch (e) {
+      if (offset === 0) {
+        setLoaded(data.entries.filter(filter));
+        onFlash(friendlyErrorMessage(e instanceof Error ? e.message : "",
+          tr("No se ha podido cargar todo el historial; te enseño los apuntes recientes.")));
+      }
+      setHasMore(false);
+    } finally { setLoading(false); }
+  };
+  useEffect(() => { void load(0); },
+    // Solo al montar: el padre remonta con key al cambiar mes/categoría.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []);
+  const refresh = async () => { await invalidate(); await load(0); };
+  if (shown.length === 0) {
+    return (<>
+      <p className="mt-3 text-[var(--dim)]">
+        {loading ? tr("Cargando apuntes…") : emptyText}</p>
+      {hasMore && (
+        <button type="button" disabled={loading}
+          onClick={() => void load(rawCount)}
+          className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-2.5 font-bold disabled:opacity-50">
+          {loading ? tr("Cargando…") : tr("Ver apuntes más antiguos")}</button>
+      )}
+    </>);
+  }
+  return (
+    <>
+      <ul className="mt-1 divide-y divide-[var(--border)]">
+        {shown.map((e) => (
+          <EntryRow key={e.id} entry={e} fmt={fmt} canWrite={canWrite}
+            meId={meId} isOwner={isOwner} onFlash={onFlash}
+            invalidate={refresh} onEdit={setEditing} />
+        ))}
+      </ul>
+      {hasMore && (
+        <button type="button" disabled={loading}
+          onClick={() => void load(rawCount)}
+          className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-2.5 font-bold disabled:opacity-50">
+          {loading ? tr("Cargando…") : tr("Ver apuntes más antiguos")}</button>
+      )}
+      {editing && (
+        <AddEntrySheet data={data} entry={editing}
+          initial={data.categories.find((c) => c.id === editing.categoryId) ?? null}
+          onClose={() => setEditing(null)}
+          onDone={(msg) => {
+            setEditing(null); onFlash(msg); void refresh();
+          }} />
+      )}
+    </>
   );
 }
 
@@ -884,7 +1039,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
 </p>
       </section>
 
-      <LastAccountsCard data={data} canWrite={canWrite}
+      <LastAccountsCard data={data} canWrite={isOwner}
         onFlash={onFlash} invalidate={invalidate} />
 
       {isFreshStart(data) && (
@@ -1045,10 +1200,8 @@ function GoalRow({ goal, fmt }: { goal: Goal; fmt: Fmt }) {
   );
 }
 
-function Meses({ data, nowMonth, fmt, canWrite, onAdd }: {
-  data: Dashboard; nowMonth: number; fmt: Fmt; canWrite: boolean;
-  onAdd: (c: Category | null, month?: number) => void;
-}) {
+function Meses({ data, nowMonth, fmt, canWrite, onAdd, onFlash,
+  invalidate, meId, isOwner }: SectionProps) {
   useLang();
   const [selected, setSelected] = useState(nowMonth);
   const month = data.months[selected - 1]!;
@@ -1129,16 +1282,26 @@ function Meses({ data, nowMonth, fmt, canWrite, onAdd }: {
           </ul>
         )}
       </Card>
+      <Card color="#0284c7" delay={180}>
+        <SectionTitle color="#0284c7">
+          {tr("Apuntes de {0}", [tr(MONTHS[selected - 1]!)])}</SectionTitle>
+        <FilteredEntries key={`${data.year}-${selected}`}
+          data={data} fmt={fmt} onFlash={onFlash} invalidate={invalidate}
+          canWrite={canWrite} meId={meId} isOwner={isOwner}
+          filter={(e) => entriesForMonth([e], data.year, selected).length > 0}
+          listArgs={{ year: data.year, month: selected }}
+          emptyText={tr("Sin apuntes de la app este mes. Si tu hoja ya cuenta en los totales, aquí saldrán los apuntes que hagas desde la app.")} />
+      </Card>
     </>
   );
 }
 
-function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite }: SectionProps) {
+function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meId, isOwner }: SectionProps) {
   useLang();
   const restore = useMutation({
     mutationFn: (c: Category) => api.restoreCategory({ categoryId: c.id }),
     onSuccess: (res, c) => {
-      onFlash(res.message ?? tr("«{0}» recuperada{1} ✓", [c.name, c.budgetCents !== null ? tr(" con su presupuesto de {0}/mes", [fmt(c.budgetCents)]) : ""]));
+      onFlash(res.message ? trServer(res.message) : tr("«{0}» recuperada{1} ✓", [c.name, c.budgetCents !== null ? tr(" con su presupuesto de {0}/mes", [fmt(c.budgetCents)]) : ""]));
       void invalidate();
     },
     onError: (e) => onFlash(friendlyErrorMessage(
@@ -1148,6 +1311,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
   const [editing, setEditing] = useState<Category | null>(null);
   const [creating, setCreating] = useState(false);
   const [assigning, setAssigning] = useState<Category | null>(null);
+  const [expandedCat, setExpandedCat] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   // Servidor 1.0.1: archivadas dentro de categories con archived.
   // deletedCategories/deleted solo tolerancia de un servidor viejo.
@@ -1226,22 +1390,42 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
                           {tr("este año")}</span>
                       </span>); })()}
                     </div>
-                    {canWrite && (
                     <div className="mt-2 flex flex-wrap gap-2 pl-14">
+                      {canWrite && (
                       <button type="button" onClick={() => onAdd(c)}
                         className="spring rounded-full px-5 py-2.5 text-[15px] font-extrabold text-white"
                         style={{ background: c.color }}>
                         {tr("+ Apuntar")}</button>
-                      {data.mode === "sheet" && !c.sheetRow && !c.inSheet && c.id > 0 && (
+                      )}
+                      <button type="button"
+                        aria-expanded={expandedCat === c.id}
+                        onClick={() => setExpandedCat(
+                          expandedCat === c.id ? null : c.id)}
+                        className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
+                        {expandedCat === c.id
+                          ? tr("Ocultar apuntes") : tr("Apuntes")}</button>
+                      {isOwner && data.mode === "sheet" && !c.sheetRow && !c.inSheet && c.id > 0 && (
                         <button type="button" onClick={() => setAssigning(c)}
                           className="spring rounded-full px-4 py-2.5 text-sm font-bold text-white"
                           style={{ background: "#059669" }}>
                           {tr("Poner en mi hoja")}</button>
                       )}
+                      {isOwner && (
                       <button type="button" onClick={() => setEditing(c)}
                         className="spring rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-bold">
                         {tr("Nombre y color")}</button>
+                      )}
                     </div>
+                    {expandedCat === c.id && (
+                      <div className="pl-14">
+                        <FilteredEntries key={c.id}
+                          data={data} fmt={fmt} onFlash={onFlash}
+                          invalidate={invalidate} canWrite={canWrite}
+                          meId={meId} isOwner={isOwner}
+                          filter={(e) => entriesForCategory([e], c.id).length > 0}
+                          listArgs={{ categoryId: c.id, year: data.year }}
+                          emptyText={tr("Sin apuntes de la app en esta categoría. Aquí saldrán los que hagas desde la app.")} />
+                      </div>
                     )}
                     <div className="hidden">
                     </div>
@@ -1267,7 +1451,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
           </Card>
         );
       })}
-      {canWrite && (
+      {isOwner && (
       <button type="button" onClick={() => setCreating(true)}
         className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white shadow-lg"
         style={{ background: "linear-gradient(140deg,#db2777,#7c3aed)" }}>
@@ -1293,7 +1477,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite 
 {c.budgetCents !== null
                     ? tr(" · presupuesto {0}/mes", [fmt(c.budgetCents)]) : ""}</span>
                 <span className="font-extrabold">{fmt(c.annualCents)}</span>
-                {canWrite && (
+                {isOwner && (
                   <button type="button" disabled={restore.isPending}
                     onClick={() => restore.mutate(c)}
                     className="spring shrink-0 rounded-full px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
@@ -1350,8 +1534,8 @@ function AssignRowSheet({ category, currency, onClose, onDone }: {
         && e.code === "no_free_sheet_row"
         ? inheritedMoneyFromWarning(e.message) : null;
       if (cents !== null) { setInheritedCents(cents); setError(""); return; }
-      setError(e instanceof Error ? e.message
-        : tr("No se ha podido poner en tu hoja"));
+      setError(friendlyErrorMessage(e instanceof Error ? e.message : "",
+        tr("No se ha podido poner en tu hoja")));
     },
   });
   return (
@@ -1367,7 +1551,7 @@ function AssignRowSheet({ category, currency, onClose, onDone }: {
             <p className="font-bold">{tr("⚠️ Ese sitio de tu hoja ya tenía dinero")}</p>
             <p className="mt-1 text-sm font-semibold">
               
-{tr("El sitio «Otro» libre de")} {category.group} /{" "}
+{tr("El sitio «Otro» libre de")} {trGroup(category.group)} /{" "}
               {tr(KIND_LABEL[category.kind])}  {tr("ya tenía")} {fmt(inheritedCents)}{" "}
               
 {tr("apuntados en tu hoja este año. Si se lo asignas a «")}{category.name}{tr("», ese dinero pasará a contar como de esta categoría. ¿Te lo quedas así?")}</p>
@@ -1440,13 +1624,46 @@ function SheetShell({ title, color, onClose, children, busy = false }: {
   useLang();
   useBodyScrollLock(true);
   const close = () => { if (!busy) onClose(); };
+  const panelRef = useRef<HTMLDivElement>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // Trampa de foco: al abrir, el foco entra en el modal (o se queda
+  // en el campo con autoFocus); Tab circula dentro sin salir a la
+  // página de detrás; Escape cierra; al cerrar, el foco vuelve al
+  // botón que lo abrió.
   useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.focus();
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
+      if (e.key === "Escape" && !busyRef.current) {
+        onCloseRef.current(); return;
+      }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const focusables = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), '
+        + 'select:not([disabled]), textarea:not([disabled]), '
+        + '[tabindex]:not([tabindex="-1"])'))
+        .filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusables.length === 0) { e.preventDefault(); return; }
+      const current = focusables.indexOf(
+        document.activeElement as HTMLElement);
+      const next = nextFocusIndex(current, focusables.length, e.shiftKey);
+      e.preventDefault();
+      focusables[next]?.focus();
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, busy]);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      if (previouslyFocused && document.contains(previouslyFocused)) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
   // Portal a <body>: la hoja NUNCA vive dentro de un contenedor con
   // transform (la animación de pestaña .anim-tab lo retiene con
   // fill both), porque un ancestro con transform convierte el
@@ -1458,9 +1675,10 @@ function SheetShell({ title, color, onClose, children, busy = false }: {
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
       <button type="button" aria-label={tr("Cerrar")} onClick={close}
-        disabled={busy}
+        disabled={busy} tabIndex={-1}
         className="sheet-backdrop anim-fade absolute inset-0 bg-black/45" />
       <div role="dialog" aria-modal="true" aria-label={title}
+        ref={panelRef} tabIndex={-1}
         className="sheet-panel anim-sheet relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[30px] bg-[var(--surface)] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-[30px]">
         <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-[var(--surface-2)]" />
         <button type="button" aria-label={tr("Cerrar")} onClick={close}
@@ -1474,6 +1692,51 @@ function SheetShell({ title, color, onClose, children, busy = false }: {
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * Confirmación extra para lo sensible (exportar / restaurar):
+ * hay que escribir la palabra que se enseña. Sin contraseña, así
+ * las cuentas solo-Google no se quedan fuera.
+ */
+function ConfirmWordDialog({ title, body, word, confirmLabel, busy,
+  onCancel, onConfirm }: {
+  title: string; body: string; word: string; confirmLabel: string;
+  busy: boolean; onCancel: () => void;
+  onConfirm: (confirmWord: string) => void;
+}) {
+  useLang();
+  const [typed, setTyped] = useState("");
+  const shownWord = tr(word);
+  const matches = confirmWordMatches(typed, [shownWord, word]);
+  return (
+    <SheetShell title={title} color="#db2777" onClose={onCancel} busy={busy}>
+      <div className="space-y-4">
+        <p className="font-semibold">{body}</p>
+        <div>
+          <label className={labelCls} htmlFor="confirm-word">
+            {tr("Escribe {0} para confirmar", [shownWord])}</label>
+          <input id="confirm-word" autoFocus value={typed}
+            autoComplete="off" autoCapitalize="characters"
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && matches && !busy) onConfirm(word);
+            }}
+            placeholder={shownWord} className={`${inputCls} text-center !text-2xl font-extrabold tracking-[0.2em]`} />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" disabled={!matches || busy}
+            onClick={() => onConfirm(word)}
+            className="spring rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50"
+            style={{ background: "#db2777" }}>
+            {busy ? tr("Un momento…") : confirmLabel}</button>
+          <button type="button" disabled={busy} onClick={onCancel}
+            className="spring rounded-2xl bg-[var(--surface-2)] py-3.5 font-bold disabled:opacity-50">
+            {tr("Mejor no")}</button>
+        </div>
+      </div>
+    </SheetShell>
   );
 }
 
@@ -1559,7 +1822,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
       ? tr("Apunte corregido ✓")
       : res.duplicated
         ? tr("Ya estaba apuntado (no se ha duplicado)")
-        : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : "Apuntado ✓");
+        : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : tr("Apuntado ✓"));
     },
     onError: (e) => setError(friendlyErrorMessage(
       e instanceof Error ? e.message : "",
@@ -1687,7 +1950,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
               <label className={labelCls} htmlFor="fin-note">{tr("Nota (opcional)")}</label>
               <input id="fin-note" value={note} maxLength={200}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="p. ej. compra semanal" className={inputCls} />
+                placeholder={tr("p. ej. compra semanal")} className={inputCls} />
             </div>
           </div>
           {category.countMode === "subtract" && Number.isFinite(cents) && cents !== 0 && (
@@ -1818,7 +2081,7 @@ function CategorySheet({ data, category, onClose, onDone }: {
         ? sheetRowMessage({ categoryName: name.trim(), group: trGroup(saveGroup),
             kindLabel: tr(KIND_LABEL[kind]),
             sheetRow: res.category.sheetRow, warning: res.warning })
-        : res.warning ?? tr("Categoría creada ✓");
+        : res.warning ? trServer(res.warning) : tr("Categoría creada ✓");
     }
     await api.setBudget({ categoryId: id!, monthlyCents: cents });
     return message;
@@ -1828,7 +2091,8 @@ function CategorySheet({ data, category, onClose, onDone }: {
     onSuccess: (msg) => onDone(msg),
     onError: (e) => {
       if (e instanceof Error && e.message === "__inherited__") return;
-      setError(e instanceof Error ? e.message : tr("No se ha podido guardar"));
+      setError(friendlyErrorMessage(e instanceof Error ? e.message : "",
+        tr("No se ha podido guardar")));
     },
   });
   const confirmInheritedSave = useMutation({
@@ -1853,7 +2117,8 @@ function CategorySheet({ data, category, onClose, onDone }: {
     onSuccess: (msg) => onDone(msg),
     onError: (e) => {
       if (e instanceof Error && e.message === "__inherited__") return;
-      setError(e instanceof Error ? e.message : tr("No se ha podido guardar"));
+      setError(friendlyErrorMessage(e instanceof Error ? e.message : "",
+        tr("No se ha podido guardar")));
     },
   });
   const rejectInherited = useMutation({
@@ -1878,14 +2143,15 @@ function CategorySheet({ data, category, onClose, onDone }: {
       if (msg) { onDone(msg); return; }
       setError(tr("No se ha quedado con ese dinero: la categoría no se ha creado (o se ha deshecho). Elige otro grupo."));
     },
-    onError: (e) => setError(e instanceof Error ? e.message
-      : tr("No se ha podido deshacer")),
+    onError: (e) => setError(friendlyErrorMessage(
+      e instanceof Error ? e.message : "", tr("No se ha podido deshacer"))),
   });
   const remove = useMutation({
     mutationFn: () => api.deleteCategory({ id: category!.id }),
     onSuccess: () => onDone(
       tr("Categoría borrada de la app; su dinero histórico sigue contando en los totales (tu hoja no se toca)")),
-    onError: (e) => setError(e instanceof Error ? e.message : tr("No se ha podido borrar")),
+    onError: (e) => setError(friendlyErrorMessage(
+      e instanceof Error ? e.message : "", tr("No se ha podido borrar"))),
   });
   return (
     <SheetShell title={category ? tr("Editar categoría") : tr("Nueva categoría")}
@@ -1935,7 +2201,7 @@ function CategorySheet({ data, category, onClose, onDone }: {
           <span className={labelCls}>{tr("Color")}</span>
           <div className="flex flex-wrap gap-2">
             {PALETTE.map((c) => (
-              <button key={c} type="button" aria-label={`Color ${c}`}
+              <button key={c} type="button" aria-label={tr("Color {0}", [c])}
                 onClick={() => setColor(c)}
                 className="spring h-11 w-11 rounded-full"
                 style={{ background: c,
@@ -2200,10 +2466,9 @@ function Fold({ title, color, open = false, children }: {
   );
 }
 
-function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
+function Ajustes({ data, fmt, onFlash, invalidate, isOwner }: {
   data: Dashboard; fmt: Fmt; onFlash: (m: string) => void;
-  invalidate: () => Promise<unknown>; canWrite: boolean;
-  entryCanWrite: boolean;
+  invalidate: () => Promise<unknown>; isOwner: boolean;
 }) {
   useLang();
   const settings = data.settings;
@@ -2292,11 +2557,28 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
     onError: (e) => setSheetMsg(friendlyErrorMessage(
       e instanceof Error ? e.message : "", tr("No se ha podido desconectar la hoja"))),
   });
+  const approveSheet = useMutation({
+    mutationFn: (requesterUserId: number) =>
+      api.approveSheetConnection({ requesterUserId }),
+    onSuccess: (res) => { setSheetMsg(sheetResultMessage(res,
+      tr("Hoja aprobada ✓"))); void invalidate(); },
+    onError: (e) => setSheetMsg(friendlyErrorMessage(
+      e instanceof Error ? e.message : "", tr("No se ha podido aprobar"))),
+  });
+  const rejectSheet = useMutation({
+    mutationFn: (requesterUserId: number) =>
+      api.rejectSheetConnection({ requesterUserId }),
+    onSuccess: (res) => { setSheetMsg(sheetResultMessage(res,
+      tr("Solicitud rechazada"))); void invalidate(); },
+    onError: (e) => setSheetMsg(friendlyErrorMessage(
+      e instanceof Error ? e.message : "", tr("No se ha podido rechazar"))),
+  });
   const refreshSheet = useMutation({
     mutationFn: () => api.getDashboard({ year: data.year, forceSheetRefresh: true }),
     onSuccess: () => { onFlash(tr("Hoja releída ✓")); void invalidate(); },
     onError: (e) => onFlash(friendlyErrorMessage(e instanceof Error ? e.message : "", tr("No se ha podido leer la hoja"))),
   });
+  const goalIdemKey = useRef(newIdempotencyKey());
   const createGoal = useMutation({
     mutationFn: () => {
       const v = validateGoalDraft({
@@ -2304,22 +2586,26 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
         currency: data.settings.currency });
       if (v.error) throw new Error(v.error);
       return api.createGoal({ name: goalName.trim(), targetCents: v.cents,
-        idempotencyKey: crypto.randomUUID() });
+        idempotencyKey: goalIdemKey.current });
     },
     onSuccess: () => {
+      goalIdemKey.current = newIdempotencyKey();
       setGoalName(""); setGoalTarget(""); onFlash(tr("Meta creada 🎯")); void invalidate();
     },
     onError: (e) => onFlash(friendlyErrorMessage(e instanceof Error ? e.message : "", tr("No se ha podido crear la meta"))),
   });
+  const [confirmExport, setConfirmExport] = useState(false);
+  const [confirmRestore, setConfirmRestore] = useState(false);
   const exportData = useMutation({
-    mutationFn: async (): Promise<{ text: string; complete: boolean }> => {
-      if (!canExportBackup(canWrite)) {
+    mutationFn: async (confirmWord: string):
+      Promise<{ text: string; complete: boolean }> => {
+      if (!canExportBackup(isOwner)) {
         throw new Error(tr(VIEWER_NO_EXPORT_MESSAGE));
       }
-      // Solo la copia que da la app. Si se bloquea (solo mirar) o
+      // Solo la copia que da la app. Si se bloquea (no dueño) o
       // falla, NO se fabrica una copia de reserva en el móvil.
       const res = await api.exportFinanzas({
-        allYears: true, includeEntries: true });
+        allYears: true, includeEntries: true, confirmWord });
       const complete = res.complete === true
         || serverBackupLooksComplete(res.backup) || res.scope === "all";
       return {
@@ -2328,6 +2614,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
         complete };
     },
     onSuccess: ({ text, complete }) => {
+      setConfirmExport(false);
       const blob = new Blob([text], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -2338,27 +2625,32 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
       URL.revokeObjectURL(url);
       onFlash(backupDownloadMessage(complete));
     },
-    onError: (e) => onFlash(exportFailureMessage(
-      e instanceof ApiError ? e : null, canWrite)),
+    onError: (e) => {
+      setConfirmExport(false);
+      onFlash(exportFailureMessage(
+        e instanceof ApiError ? e : null, isOwner));
+    },
   });
   const [restoreFile, setRestoreFile] = useState<{
     name: string; backup: unknown; complete: boolean } | null>(null);
   const restoreData = useMutation({
     // La pantalla promete sustituir ESTE hogar: hay que decirlo
     // (sin mode/confirmReplace el servidor crearía un hogar nuevo).
-    mutationFn: () => api.restoreBackup({ backup: restoreFile!.backup,
+    mutationFn: (confirmWord: string) => api.restoreBackup({
+      backup: restoreFile!.backup,
       householdId: data.householdId, mode: "replace",
-      confirmReplace: true }),
+      confirmReplace: true, confirmWord }),
     onSuccess: (res) => {
+      setConfirmRestore(false);
       setRestoreFile(null);
       onFlash(res.message ? trServer(res.message) : tr("Copia restaurada ✓"));
       void invalidate();
     },
-    onError: (e) => onFlash(e instanceof ApiError
+    onError: (e) => { setConfirmRestore(false); onFlash(e instanceof ApiError
       && (e.code === "unknown_action" || e.status === 404)
       ? tr("Restaurar copias todavía no está listo: tu copia sigue guardada en tu archivo y no se ha tocado nada.")
       : friendlyErrorMessage(e instanceof Error ? e.message : "",
-          tr("No se ha podido restaurar la copia. No se ha tocado nada."))),
+          tr("No se ha podido restaurar la copia. No se ha tocado nada."))); },
   });
   const nextYear = new Date().getFullYear() + 1;
   const missingYear = missingSheetYear(data);
@@ -2368,8 +2660,9 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
       onFlash(res.message ? trServer(res.message) : tr("Pestaña {0} creada en tu hoja ✓", [year]));
       void invalidate();
     },
-    onError: (e) => onFlash(e instanceof Error ? e.message
-      : tr("No se ha podido crear la pestaña")),
+    onError: (e) => onFlash(friendlyErrorMessage(
+      e instanceof Error ? e.message : "",
+      tr("No se ha podido crear la pestaña"))),
   });
   const sheet = data.sheet;
   return (
@@ -2385,20 +2678,23 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             <p className="font-semibold">
               
 {tr("✅ Conectada")}{sheet.year ? tr(" (año {0})", [sheet.year]) : ""}{tr(". La app enseña lo que dice tu hoja y cada apunte se suma en su mes, sin tocar tus fórmulas.")}</p>
+            {isOwner && (
             <div className="grid grid-cols-2 gap-2">
               <button type="button" disabled={refreshSheet.isPending}
                 onClick={() => refreshSheet.mutate()}
                 className="spring rounded-2xl py-3 font-bold text-white disabled:opacity-50"
                 style={{ background: "#059669" }}>
                 {refreshSheet.isPending ? tr("Leyendo…") : tr("Releer mi hoja")}</button>
+              {isOwner && (
               <button type="button"
                 disabled={disconnect.isPending
-                  || !(sheet.canDisconnect ?? canWrite)}
+                  || !(sheet.canDisconnect ?? true)}
                 onClick={() => setConfirmSheet("disconnect")}
                 className="spring rounded-2xl bg-[var(--surface-2)] py-3 font-bold text-[#db2777] disabled:opacity-50">
-                
-{tr("Desconectar")}</button>
+                {tr("Desconectar")}</button>
+              )}
             </div>
+            )}
           </div>
         ) : !sheet.configured ? (
           <p className="leading-relaxed text-[var(--dim)]">
@@ -2411,9 +2707,13 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
                 ? tr("Paso 3 de 3: escribe el código")
                 : sheetUrl.trim() ? tr("Paso 2 de 3: pega el enlace")
                 : tr("Paso 1 de 3: comparte tu hoja")}</p>
-            {!canWrite ? (
-              <p className="font-semibold">{tr("Modo «solo mirar»: conectar la hoja lo hace quien puede apuntar en este hogar.")}</p>
+            {data.level === "viewer" ? (
+              <p className="font-semibold">{tr("Conectar la hoja lo hace quien creó el hogar.")}</p>
             ) : (<>
+            {!isOwner && (
+              <p className="rounded-2xl bg-[#d97706]/14 p-3 font-bold">
+                {tr("Puedes pedir conectar tu hoja: quien creó el hogar tendrá que aprobarlo antes de que se conecte.")}</p>
+            )}
             <p className="rounded-2xl bg-[#059669]/12 p-3 font-bold">
               {tr("Tu hoja no se rompe: no tocamos tus fórmulas y puedes desconectarla cuando quieras.")}</p>
             <ol className="list-decimal space-y-3 pl-5 font-semibold leading-relaxed">
@@ -2438,13 +2738,13 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             <input value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)}
               placeholder="https://docs.google.com/spreadsheets/d/…"
               className={inputCls} aria-label={tr("Enlace de tu hoja de Google")} />
-            <button type="button" disabled={connect.isPending || !sheetUrl.trim() || !canWrite}
+            <button type="button" disabled={connect.isPending || !sheetUrl.trim()}
               onClick={() => setConfirmSheet("connect")}
               className="spring w-full rounded-[22px] py-4 text-lg font-extrabold text-white disabled:opacity-50"
               style={{ background: "#059669" }}>
               {connect.isPending ? tr("Conectando…") : tr("Conectar mi hoja")}</button>
             </>)}
-            {(sheet.pending || sheetPendingLocal) && canWrite && (
+            {(sheet.pending || sheetPendingLocal) && data.level !== "viewer" && (
               <div className="space-y-3 rounded-[22px] bg-[var(--surface-2)] p-4">
                 <p className="font-extrabold">{tr("3. Escribe el código")}</p>
                 <p className="font-semibold">
@@ -2455,7 +2755,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
                     onChange={(e) => setSheetCode(e.target.value.toUpperCase())}
                     placeholder={tr("CÓDIGO")} aria-label={tr("Código de conexión de tu hoja")}
                     className={`${inputCls} text-center !text-2xl font-extrabold tracking-[0.3em]`} />
-                  <button type="button" disabled={verify.isPending || sheetCode.trim().length < 4 || !canWrite}
+                  <button type="button" disabled={verify.isPending || sheetCode.trim().length < 4}
                     onClick={() => verify.mutate()}
                     className="spring shrink-0 rounded-2xl px-5 font-extrabold text-white disabled:opacity-50"
                     style={{ background: "#6366f1" }}>{tr("Vale")}</button>
@@ -2464,7 +2764,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             )}
           </div>
         )}
-        {confirmSheet && (
+        {confirmSheet && (isOwner || confirmSheet === "connect") && (
           <div role="alert" className="anim-rise mt-3 rounded-[22px] bg-[#d97706]/14 p-4">
             <p className="text-sm font-semibold">
               {confirmSheet === "connect"
@@ -2492,7 +2792,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             </div>
           </div>
         )}
-        {data.mode === "sheet" && entryCanWrite && data.sheetError?.code === "sheet_year_missing" && (
+        {data.mode === "sheet" && isOwner && data.sheetError?.code === "sheet_year_missing" && (
           <div className="mt-4 rounded-[22px] bg-[var(--surface-2)] p-4">
             <p className="font-bold">{tr("🎉 Año nuevo")}</p>
             <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
@@ -2507,21 +2807,42 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
                 : tr("Crear pestaña {0}", [missingYear ?? nextYear])}</button>
           </div>
         )}
+        {(sheet.sheetApprovalRequests ?? []).length > 0 && (
+          <div className="mt-4 space-y-3 rounded-[22px] bg-[#d97706]/14 p-4">
+            {(sheet.sheetApprovalRequests ?? []).map((r) => (
+              <div key={r.requesterUserId} className="space-y-2">
+                <p className="font-bold">{r.mine
+                  ? tr("Tu solicitud de conectar tu hoja está esperando la aprobación de quien creó el hogar.")
+                  : tr("{0} quiere conectar su hoja de Google a este hogar. ¿Lo apruebas?", [r.requesterName])}</p>
+                {isOwner && !r.mine && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" disabled={approveSheet.isPending}
+                      onClick={() => approveSheet.mutate(r.requesterUserId)}
+                      className="spring rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
+                      style={{ background: "#059669" }}>{tr("Sí, aprobar")}</button>
+                    <button type="button" disabled={rejectSheet.isPending}
+                      onClick={() => rejectSheet.mutate(r.requesterUserId)}
+                      className="spring rounded-2xl bg-[var(--surface)] py-3 font-bold">{tr("Mejor no")}</button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {sheetMsg && <p role="status" className="mt-3 rounded-2xl bg-[var(--surface-2)] p-3 font-semibold">{sheetMsg}</p>}
 
         {data.sheetInterpretation && (
           <div className="mt-4">
-            <SheetInterpretationCard data={data} canWrite={canWrite}
+            <SheetInterpretationCard data={data} isOwner={isOwner}
               onFlash={onFlash} invalidate={invalidate}
               onAjustes={() => {}} />
           </div>
         )}
       </Fold>
       <Fold title={tr("A mi gusto")} color="#ea580c">
-        {!canWrite && (
+        {!isOwner && (
           <p className="mb-3 rounded-2xl bg-[#0284c7]/12 p-3 text-sm font-semibold">
-            
-{tr("Modo «solo mirar»: la moneda y el ocio los cambia quien puede apuntar; tus secciones visibles sí son tuyas.")}</p>
+            {tr("La moneda y el ocio los cambia quien creó el hogar; el tema y tus secciones visibles sí son tuyos.")}</p>
         )}
         <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
           {tr(SETTINGS_SCOPE_TEXT)}</p>
@@ -2531,7 +2852,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             <div className="flex gap-2">
               {(["EUR", "USD", "GBP", "NOK"] as const).map((c) => (
                 <button key={c} type="button"
-                  disabled={!entryCanWrite || settings.currency === c}
+                  disabled={!isOwner || settings.currency === c}
                   onClick={() => setPendingCurrency(c)}
                   className="spring flex-1 rounded-2xl py-3 font-extrabold"
                   style={settings.currency === c
@@ -2541,7 +2862,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
             </div>
             <p className="mt-2 text-xs font-semibold text-[var(--dim)]">
               {tr(CURRENCY_HOUSEHOLD_WARNING)}</p>
-            {pendingCurrency && (
+            {pendingCurrency && isOwner && (
               <div role="alert" className="mt-2 rounded-[22px] bg-[#d97706]/14 p-4">
                 <p className="text-sm font-bold">
                   
@@ -2568,7 +2889,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
 {tr("Ocio:")} {leisureLocal ?? settings.leisurePct}{tr("% de tus ingresos de trabajo (más ingresos X)")}</label>
             <input id="leisure-pct" type="range" min={0} max={50} step={1}
               value={leisureLocal ?? settings.leisurePct}
-              disabled={!entryCanWrite} className="w-full accent-[#d97706]"
+              disabled={!isOwner} className="w-full accent-[#d97706]"
               onChange={(e) => setLeisureLocal(Number(e.target.value))}
               onPointerUp={() => {
                 if (leisureLocal !== null
@@ -2641,20 +2962,20 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
         <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
           {tr(GOALS_EXPLANATION)}</p>
         <div className="space-y-4">
-          {data.goals.map((g) => entryCanWrite ? (
+          {data.goals.map((g) => isOwner ? (
             <GoalManager key={g.id} goal={g} fmt={fmt}
               currency={data.settings.currency} onFlash={onFlash}
               invalidate={invalidate} />
           ) : (
             <GoalRow key={g.id} goal={g} fmt={fmt} />
           ))}
-          {entryCanWrite && (<>
+          {isOwner && (<>
           <div className="grid grid-cols-[1fr_8rem] gap-2">
             <input value={goalName} onChange={(e) => setGoalName(e.target.value)}
               placeholder={tr("Nombre *, p. ej. Viaje")} maxLength={60}
               aria-label={tr("Nombre de la meta (obligatorio)")} className={inputCls} />
             <input value={goalTarget} onChange={(e) => setGoalTarget(e.target.value)}
-              placeholder="Objetivo *" inputMode="decimal"
+              placeholder={tr("Objetivo *")} inputMode="decimal"
               aria-label={tr("Objetivo de la meta (obligatorio)")} className={inputCls} />
           </div>
           <button type="button" disabled={createGoal.isPending}
@@ -2666,9 +2987,9 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
 
       </Fold>
       <Fold title={tr("Copia de seguridad")} color="#7c3aed">
-        {canExportBackup(canWrite) ? (<>
+        {canExportBackup(isOwner) ? (<>
         <button type="button" disabled={exportData.isPending}
-          onClick={() => exportData.mutate()}
+          onClick={() => setConfirmExport(true)}
           className="spring w-full rounded-[22px] py-3.5 font-extrabold text-white disabled:opacity-50"
           style={{ background: "#7c3aed" }}>
           {exportData.isPending ? tr("Preparando copia…")
@@ -2708,8 +3029,8 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
                 {restoreFile.complete ? "" : tr(" (puede estar incompleta)")}.
                 {" "}{tr(RESTORE_BACKUP_WARNING)}</p>
               <div className="mt-2 grid grid-cols-2 gap-2">
-                <button type="button" disabled={restoreData.isPending || !entryCanWrite}
-                  onClick={() => restoreData.mutate()}
+                <button type="button" disabled={restoreData.isPending || !isOwner}
+                  onClick={() => setConfirmRestore(true)}
                   className="spring rounded-2xl py-2.5 font-extrabold text-white disabled:opacity-50"
                   style={{ background: "#db2777" }}>
                   {restoreData.isPending ? tr("Restaurando…") : tr("Sí, restaurar")}</button>
@@ -2729,6 +3050,26 @@ function Ajustes({ data, fmt, onFlash, invalidate, canWrite, entryCanWrite }: {
 {tr("MoneyFlow v")}{APP_VERSION}  {tr("· app y web al unísono · todo gratis")}</p>
 
       </Fold>
+      {confirmExport && (
+        <ConfirmWordDialog
+          title={tr("Descargar copia de seguridad")}
+          body={tr("La copia lleva todas las finanzas de este hogar. Guárdala en un sitio seguro: quien tenga el archivo podrá verlas.")}
+          word={CONFIRM_WORDS.export}
+          confirmLabel={tr("Sí, descargar la copia")}
+          busy={exportData.isPending}
+          onCancel={() => setConfirmExport(false)}
+          onConfirm={(w) => exportData.mutate(w)} />
+      )}
+      {confirmRestore && restoreFile && (
+        <ConfirmWordDialog
+          title={tr("Restaurar una copia")}
+          body={tr(RESTORE_BACKUP_WARNING)}
+          word={CONFIRM_WORDS.restore}
+          confirmLabel={tr("Sí, restaurar")}
+          busy={restoreData.isPending}
+          onCancel={() => setConfirmRestore(false)}
+          onConfirm={(w) => restoreData.mutate(w)} />
+      )}
       <AccountSection onFlash={onFlash} />
     </>
   );

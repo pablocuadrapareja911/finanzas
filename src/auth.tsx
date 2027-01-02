@@ -29,6 +29,7 @@ import {
   setSessionToken,
 } from "./api";
 import {
+  CONFIRM_WORDS, confirmWordMatches,
   friendlyErrorMessage, googleAppRequestFromHash, googleAppReturnUrl,
   googleAppWebUrl, googleErrorMessage, googleLoginArgs,
   heirCandidate, INVALID_INVITE_MESSAGE, inviteExplanation,
@@ -52,7 +53,7 @@ import {
   registrationErrorMessage,
 } from "./fin101";
 import {
-  getLang, LanguageSelector, localeTag, tr, useLang,
+  LanguageSelector, localeTag, tr, trServer, useLang,
 } from "./i18n";
 
 // ---------- Lectura flexible de respuestas del servidor ----------
@@ -81,6 +82,16 @@ function readUser(v: unknown): User | null {
     emailVerified: inner.emailVerified !== false,
     recoveryCodesLeft: typeof inner.recoveryCodesLeft === "number"
       ? inner.recoveryCodesLeft : null,
+    // Cuenta solo-Google: sin contraseña de MoneyFlow. El servidor
+    // lo dice con hasPassword/googleOnly; sin dato, se asume que sí
+    // hay contraseña (como hasta ahora).
+    googleOnly: inner.googleOnly === true
+      || inner.authProvider === "google"
+      || inner.provider === "google",
+    hasPassword: typeof inner.hasPassword === "boolean"
+      ? inner.hasPassword
+      : inner.googleOnly === true || inner.authProvider === "google"
+        || inner.provider === "google" ? false : undefined,
   };
 }
 
@@ -195,8 +206,10 @@ async function callWithFallback(
   }
 }
 
+// Mensajes del servidor en español: se traducen al idioma elegido
+// (los ya traducidos en el cliente pasan tal cual).
 const errText = (e: unknown, fallback: string) =>
-  e instanceof Error && e.message ? e.message : fallback;
+  e instanceof Error && e.message ? trServer(e.message) : fallback;
 
 // ---------- Foto de perfil: se reduce antes de subirla ----------
 
@@ -648,7 +661,7 @@ function GoogleLoginButton({ inviteCode, onError, onInfo, showInviteNote = false
   onError: (msg: string) => void; onInfo: (msg: string) => void;
   showInviteNote?: boolean;
 }) {
-  useLang();
+  const { lang } = useLang();
   const { googleLogin, googleLoginForApp, exchangeGoogleAppCode } = useAuth();
   const holder = useRef<HTMLDivElement>(null);
   const [config, setConfig] = useState<GoogleConfig | null>(() => {
@@ -801,13 +814,14 @@ function GoogleLoginButton({ inviteCode, onError, onInfo, showInviteNote = false
       holder.current.replaceChildren();
       gis()!.accounts.id.renderButton(holder.current, {
         type: "standard", theme: "outline", size: "large",
-        text: "continue_with", shape: "pill", locale: getLang(),
+        text: "continue_with", shape: "pill",
+        locale: lang === "no" ? "nb" : lang,
         width: Math.min(400, holder.current.clientWidth || 320),
       });
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [show, isNative, config?.clientId]);
+  }, [show, isNative, config?.clientId, lang]);
 
   if (!show) return null;
 
@@ -1278,7 +1292,7 @@ export function AuthScreen() {
 
 export function SessionUnreachable() {
   useLang();
-  const { retrySession } = useAuth();
+  const { retrySession, logout } = useAuth();
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-6 text-[var(--text)]">
       <div className="max-w-sm text-center">
@@ -1290,10 +1304,11 @@ export function SessionUnreachable() {
 {tr("Ahora mismo no se puede conectar (puede estar abriendo la primera vez). No tienes que entrar otra vez: espera un poco y reinténtalo.")}
 </p>
         <button type="button" onClick={retrySession}
-          className="spring mt-5 rounded-full bg-[var(--accent)] px-6 py-3 font-bold text-white shadow-lg">
-          
-{tr("Reintentar")}
-</button>
+          className="spring mt-5 w-full rounded-full bg-[var(--accent)] px-6 py-3 font-bold text-white shadow-lg">
+          {tr("Reintentar")}</button>
+        <button type="button" onClick={() => void logout()}
+          className="spring mt-2 w-full rounded-full bg-[var(--surface-2)] px-6 py-3 font-bold">
+          {tr("Cerrar sesión")}</button>
       </div>
     </div>
   );
@@ -1301,13 +1316,30 @@ export function SessionUnreachable() {
 
 export function AuthLoading() {
   useLang();
+  const { retrySession, logout } = useAuth();
+  // Si el servidor duerme o tarda, salida visible: nunca colgado.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setSlow(true), 6000);
+    return () => window.clearTimeout(id);
+  }, []);
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-6 text-[var(--text)]">
-      <div className="text-center">
+      <div className="w-full max-w-sm text-center">
         <img src="./icons/icon-192.png" alt="" width={72} height={72}
           className="mx-auto rounded-[20px] shadow-lg" draggable={false} />
         <p role="status" className="mt-4 font-bold">{tr("Abriendo tus finanzas…")}</p>
         <p className="mt-1 text-sm text-[var(--dim)]">{tr("La primera vez puede tardar un poco en abrir.")}</p>
+        {slow && (<>
+          <p role="status" className="mt-3 text-sm font-semibold">
+            {tr("Está tardando más de lo normal. Puedes esperar, reintentarlo o cerrar sesión.")}</p>
+          <button type="button" onClick={retrySession}
+            className="spring mt-4 w-full rounded-full bg-[var(--accent)] px-6 py-3 font-bold text-white shadow-lg">
+            {tr("Reintentar")}</button>
+          <button type="button" onClick={() => void logout()}
+            className="spring mt-2 w-full rounded-full bg-[var(--surface-2)] px-6 py-3 font-bold">
+            {tr("Cerrar sesión")}</button>
+        </>)}
       </div>
     </div>
   );
@@ -1343,6 +1375,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   const [twoFactorError, setTwoFactorError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deletePw, setDeletePw] = useState("");
+  const [deleteWord, setDeleteWord] = useState("");
   const [sensitiveTotp, setSensitiveTotp] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -1594,13 +1627,26 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     }
   };
 
+  // Solo-Google: no hay contraseña que reintroducir; la palabra
+  // de confirmación hace de freno extra (y el código de dos pasos
+  // si está activado).
+  const googleOnly = user.hasPassword === false || user.googleOnly === true;
   const deleteAccount = async () => {
     setDeleteError("");
-    if (!deletePw) { setDeleteError(tr("Escribe tu contraseña para borrar la cuenta.")); return; }
+    if (!confirmWordMatches(deleteWord,
+        [tr(CONFIRM_WORDS.delete), CONFIRM_WORDS.delete])) {
+      setDeleteError(tr("Escribe {0} para confirmar que quieres borrar tu cuenta.",
+        [tr(CONFIRM_WORDS.delete)]));
+      return;
+    }
+    if (!googleOnly && !deletePw) { setDeleteError(tr("Escribe tu contraseña para borrar la cuenta.")); return; }
     setDeleteBusy(true);
     try {
-      await callAction<unknown>("deleteAccount",
-        { password: deletePw, totpCode: sensitiveTotp.trim() || undefined });
+      await callAction<unknown>("deleteAccount", {
+        ...(googleOnly ? {} : { password: deletePw }),
+        confirmWord: CONFIRM_WORDS.delete,
+        totpCode: sensitiveTotp.trim() || undefined,
+      });
       await logout(tr("Tu cuenta se ha borrado. Hasta luego."));
     } catch (e) {
       setDeleteError(errText(e, tr("No se ha podido borrar la cuenta.")));
@@ -1962,7 +2008,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             <p className="mt-4 text-sm font-bold">{household.name}</p>
             <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
               
-{tr("Niveles: «puede apuntar» apunta y deshace lo suyo; «solo mirar» lo ve todo pero no apunta ni borra.")}
+{tr("Niveles: «puede apuntar» apunta y edita o deshace sus apuntes; «solo mirar» lo ve todo pero no apunta ni borra. Exportar, la hoja, categorías, presupuestos, metas y ajustes del hogar son de quien lo creó.")}
 {isOwner ? tr(" Como dueño, puedes cambiar el nivel de cada persona.") : ""}
               {" "}{tr(REMEMBERED_LEVEL_EXPLANATION)}</p>
             <ul className="mt-2 space-y-2">
@@ -2621,9 +2667,20 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
 </button>
           ) : (
             <div className="anim-rise mt-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="alert">
-              <label htmlFor="delete-password" className={labelCls}>{tr("Escribe tu contraseña para confirmar")}</label>
+              <label htmlFor="delete-word" className={labelCls}>
+                {tr("Escribe {0} para confirmar", [tr(CONFIRM_WORDS.delete)])}</label>
+              <input id="delete-word" className={`${inputCls} text-center font-extrabold tracking-[0.2em]`}
+                autoComplete="off" autoCapitalize="characters"
+                value={deleteWord} onChange={(e) => setDeleteWord(e.target.value)}
+                placeholder={tr(CONFIRM_WORDS.delete)} />
+              {googleOnly ? (
+                <p className="mt-2 text-sm font-semibold">
+                  {tr("Tu cuenta entra con Google y no tiene contraseña de MoneyFlow: con la palabra de arriba basta.")}</p>
+              ) : (<>
+              <label htmlFor="delete-password" className={`${labelCls} mt-3`}>{tr("Escribe tu contraseña para confirmar")}</label>
               <input id="delete-password" className={inputCls} type="password" autoComplete="current-password"
                 value={deletePw} onChange={(e) => setDeletePw(e.target.value)} />
+              </>)}
               {user.twoFactorEnabled && (
                 <>
                   <label htmlFor="delete-totp" className={labelCls}>
@@ -2643,7 +2700,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
                   aria-label={tr("Sí, borrar mi cuenta para siempre")}>
                   {deleteBusy ? tr("Borrando…") : tr("Sí, borrar para siempre")}
                 </button>
-                <button type="button" onClick={() => { setConfirmDelete(false); setDeletePw(""); setDeleteError(""); }}
+                <button type="button" onClick={() => { setConfirmDelete(false); setDeletePw(""); setDeleteWord(""); setDeleteError(""); }}
                   className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold">
                   
 {tr("Mejor no")}

@@ -116,8 +116,9 @@ export function canUndoEntry(
   const author = entry.createdBy ?? entry.authorId ?? entry.userId
     ?? entry.createdById;
   if (author === null || author === undefined || author === "") {
-    // Servidor viejo sin autor: no escondemos el botón (1.0.0).
-    return true;
+    // Sin autor conocido solo el dueño (ya devuelto arriba):
+    // «puede apuntar» edita y deshace únicamente sus apuntes.
+    return false;
   }
   return me.id !== null && me.id !== undefined && String(author) === String(me.id);
 }

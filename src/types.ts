@@ -77,6 +77,13 @@ export type SheetStatus = {
   years?: number[]; availableYears?: number[];
   missingYear?: number | null; missingYearTab?: number | boolean | null;
   nextYear?: number | null;
+  /** Decisión 2: primera hoja en hogar compartido, aprobación del dueño. */
+  pendingOwnerApproval?: boolean; needsOwnerApproval?: boolean;
+  canApproveSheet?: boolean; canRejectSheet?: boolean;
+  canCancelOwnSheetRequest?: boolean;
+  sheetApprovalRequests?: Array<{ requesterUserId: number;
+    requesterName: string; status: string; codeVerified: boolean;
+    mine: boolean; canApprove: boolean; canReject: boolean }>;
 };
 /** Servidor 1.0.5: cómo se ha interpretado la estructura de la hoja. */
 export type SheetInterpretation = {
@@ -112,6 +119,9 @@ export type User = {
   id: number | string; name: string; email: string;
   photoUrl: string | null; twoFactorEnabled?: boolean;
   emailVerified?: boolean; recoveryCodesLeft?: number | null;
+  /** false = cuenta solo-Google, sin contraseña de MoneyFlow:
+   *  las confirmaciones sensibles piden palabra, no contraseña. */
+  hasPassword?: boolean; googleOnly?: boolean;
 };
 export type HouseholdMember = {
   id: number | string; name: string; email: string;
