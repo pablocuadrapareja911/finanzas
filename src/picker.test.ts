@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commitDragMove, materializePrefs, pickerSections } from "./picker";
+import { commitDragMove, DEFAULT_PICKER, materializePrefs, pickerSections } from "./picker";
 import type { Category } from "./types";
 
 const cat = (id: number, name: string, kind: Category["kind"],
@@ -139,5 +139,26 @@ describe("arrastre fluido con el asa 1.0.28", () => {
     expect(commitDragMove(secs, 5, 2, 0)[2]!.categoryIds).toEqual([5]);
     expect(commitDragMove(secs, 4, 0, 99)[0]!.categoryIds)
       .toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe("M2/M1: solo-hoja visibles y volver a como venía", () => {
+  test("categoría solo-hoja (id<0) sale en el selector", () => {
+    const withSheetOnly = [...cats,
+      cat(-7, "Hipoteca", "expense", "Casa")];
+    const sections = pickerSections(withSheetOnly,
+      { layout: "grid", sections: [], hidden: [], favorites: [] });
+    expect(sections.flatMap((s) => s.cats.map((c) => c.id)))
+      .toContain(-7);
+    expect(sections.find((s) => s.title === "Casa")!.cats
+      .map((c) => c.name)).toEqual(["Hipoteca"]);
+  });
+  test("tras «Volver a como venía» el borrador queda materializado", () => {
+    const draft = materializePrefs(cats, { ...DEFAULT_PICKER });
+    expect(draft.sections.length).toBeGreaterThan(0);
+    expect(draft.sections.flatMap((s) => s.categoryIds).sort())
+      .toEqual([1, 2, 3, 4]);
+    expect(draft.hidden).toEqual([]);
+    expect(draft.favorites).toEqual([]);
   });
 });

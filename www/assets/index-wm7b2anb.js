@@ -1,0 +1,1 @@
+var r;(function(E){E.Documents="DOCUMENTS",E.Data="DATA",E.Library="LIBRARY",E.Cache="CACHE",E.External="EXTERNAL",E.ExternalStorage="EXTERNAL_STORAGE",E.ExternalCache="EXTERNAL_CACHE",E.LibraryNoCloud="LIBRARY_NO_CLOUD",E.Temporary="TEMPORARY"})(r||(r={}));var A;(function(E){E.UTF8="utf8",E.ASCII="ascii",E.UTF16="utf16"})(A||(A={}));export{r as fa,A as Ne};

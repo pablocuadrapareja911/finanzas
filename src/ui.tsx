@@ -5,7 +5,7 @@ import {
   type ComponentType, type CSSProperties, type ReactNode,
 } from "react";
 import type { Currency } from "./types";
-import { fmtFor } from "./lib";
+import { fmtFor, safeColor } from "./lib";
 import { tr, useLang } from "./i18n";
 
 export function AnimatedMoney({ cents, currency, className }: {
@@ -51,7 +51,7 @@ export function Card({ children, color, delay = 0, className = "" }: {
   return (
     <section className={`anim-rise card-lift rounded-[26px] bg-[var(--surface)] p-5 shadow-[0_8px_28px_rgba(20,20,60,0.08)] ${className}`}
       style={{ animationDelay: `${delay}ms`,
-        ...(color ? { borderTop: `5px solid ${color}` } : {}) } as CSSProperties}>
+        ...(color ? { borderTop: `5px solid ${safeColor(color)}` } : {}) } as CSSProperties}>
       {children}
     </section>
   );
@@ -63,7 +63,7 @@ export function SectionTitle({ children, color, action }: {
   return (
     <div className="mb-3 flex items-center justify-between gap-3">
       <h2 className="text-lg font-extrabold tracking-tight"
-        style={color ? { color } : undefined}>{children}</h2>
+        style={color ? { color: safeColor(color) } : undefined}>{children}</h2>
       {action}
     </div>
   );
@@ -84,7 +84,7 @@ export function ProgressBar({ pct, color, height = 12 }: {
       aria-valuemin={0} aria-valuemax={100}>
       <div className="h-full rounded-full"
         style={{ width: `${w}%`,
-          background: `linear-gradient(90deg, ${color}, ${color}bb)`,
+          background: `linear-gradient(90deg, ${safeColor(color)}, ${safeColor(color)}bb)`,
           transition: "width 0.8s cubic-bezier(0.32,0.72,0,1)" }} />
     </div>
   );

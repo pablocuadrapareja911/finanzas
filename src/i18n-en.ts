@@ -4,6 +4,12 @@
 // El test i18n.test.ts comprueba que ningún tr() falta aquí.
 
 export const DICT: Record<string, string> = {
+  "No se ha podido guardar tu orden. Comprueba tu conexión y vuelve a intentarlo.": "Your order couldn't be saved. Check your connection and try again.",
+  "No se ha podido actualizar: estás viendo los últimos datos guardados, que pueden no ser los de ahora.": "Couldn't update: you're seeing the last saved data, which may not be up to date.",
+  "No se ha guardado la copia. Vuelve a intentarlo y elige dónde guardarla.": "The backup wasn't saved. Try again and choose where to save it.",
+  "Tu contraseña para crear el código": "Your password to create the code",
+  "Te la pedimos aquí para que nadie cree un código con tu sesión abierta. En el otro dispositivo solo escribes el código.": "We ask for it here so nobody creates a code using your open session. On the other device you only type the code.",
+  "Escribe tu contraseña para crear el código.": "Type your password to create the code.",
   "No se ha podido abrir esta parte de la app. Revisa tu conexión y reinténtalo.": "This part of the app couldn't be opened. Check your connection and try again.",
   "En tu hoja no veo celdas seguras para apuntar, así que antes de guardar solo en la app te preguntaré. Tus números de la hoja se leen tal cual.": "I can't see safe cells in your sheet to add entries to, so I'll ask before saving only in the app. Your sheet numbers are read as they are.",
   "Mostrar": "Show",

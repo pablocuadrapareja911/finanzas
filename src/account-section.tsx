@@ -176,6 +176,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
   // D4: códigos de reserva recién creados (se enseñan una vez).
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [deviceCode, setDeviceCode] = useState("");
+  const [devicePw, setDevicePw] = useState("");
   const [deviceBusy, setDeviceBusy] = useState(false);
   const [deviceError, setDeviceError] = useState("");
   // D5: cuándo caduca el código de invitación enseñado.
@@ -294,7 +295,8 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
       const url = isRecord(res) ? str(res.otpauthUrl) : null;
       if (!secret) throw new Error(tr("No se ha podido crear la clave de activación. Vuelve a intentarlo."));
       setTotpSecret(secret);
-      setTotpUrl(url ?? "");
+      // Solo enlaces otpauth:// de la app de códigos.
+      setTotpUrl(url && url.startsWith("otpauth://") ? url : "");
       setTwoFactorMsg(tr("Añade la clave a tu app de códigos (Google Authenticator, 1Password…) y escribe abajo el código de 6 números que te enseñe. La clave caduca en 15 minutos."));
     } catch (e) {
       setTwoFactorError(errText(e, tr("No se ha podido empezar la activación.")));
@@ -1039,15 +1041,36 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
             <span className="mt-1 block text-sm font-semibold">{tr("Escríbelo en el otro dispositivo con tu correo.")}</span>
           </p>
         )}
+        {!googleOnly && (
+          <div className="mt-4">
+            <label htmlFor="device-code-password" className={labelCls}>
+              {tr("Tu contraseña para crear el código")}</label>
+            <input id="device-code-password" className={inputCls}
+              type="password" autoComplete="current-password"
+              value={devicePw}
+              onChange={(e) => setDevicePw(e.target.value)} />
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              {tr("Te la pedimos aquí para que nadie cree un código con tu sesión abierta. En el otro dispositivo solo escribes el código.")}</p>
+          </div>
+        )}
         {deviceError && <p role="alert" className={errCls}>{deviceError}</p>}
         <button type="button" disabled={deviceBusy}
           onClick={async () => {
+            // El servidor exige args.password si la cuenta tiene
+            // contraseña; sin ella (solo Google) no se manda.
+            if (!googleOnly && !devicePw) {
+              setDeviceError(tr("Escribe tu contraseña para crear el código."));
+              return;
+            }
             setDeviceBusy(true); setDeviceError("");
             try {
-              const res = await callAction<unknown>("createDeviceLoginCode", {});
+              const res = await callAction<unknown>(
+                "createDeviceLoginCode",
+                googleOnly ? {} : { password: devicePw });
               const created = isRecord(res) ? str(res.code) : null;
               if (!created) throw new Error(tr("No se ha podido crear el código. Vuelve a intentarlo."));
               setDeviceCode(created);
+              setDevicePw("");
             } catch (e) {
               setDeviceError(errText(e, tr("No se ha podido crear el código.")));
             } finally { setDeviceBusy(false); }
@@ -1297,7 +1320,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
 </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {totpUrl && (
+                  {totpUrl.startsWith("otpauth://") && (
                     <a href={totpUrl}
                       className="spring flex items-center justify-center rounded-2xl bg-[#101018] py-3 text-center font-bold text-white"
                       aria-label={tr("Añadir a mi app de códigos")}>

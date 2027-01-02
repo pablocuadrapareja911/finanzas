@@ -2,7 +2,7 @@
 // Barras que crecen con anim-bar, donut que se dibuja, todo suave.
 import { useEffect, useState } from "react";
 import type { Category, Currency, MonthData } from "./types";
-import { fmtFor, fmtShort, MONTHS, MONTHS_SHORT } from "./lib";
+import { fmtFor, fmtShort, MONTHS, MONTHS_SHORT, safeColor } from "./lib";
 import { donutGroups, incomeExpenseBars } from "./fin101";
 import { Card, ProgressBar, SectionTitle } from "./ui";
 import { tr, trGroup, useLang } from "./i18n";
@@ -156,7 +156,7 @@ export function ExpenseDonut({ categories, currency }: {
               const dash = drawn ? frac * CIRC : 0;
               const el = (
                 <circle key={item.name} cx="90" cy="90" r={R} fill="none"
-                  strokeWidth="26" stroke={item.color} className="donut-seg"
+                  strokeWidth="26" stroke={safeColor(item.color)} className="donut-seg"
                   strokeDasharray={`${Math.max(0, dash - 2)} ${CIRC}`}
                   strokeDashoffset={-offset * CIRC}
                   transform="rotate(-90 90 90)" strokeLinecap="butt" />
@@ -173,7 +173,7 @@ export function ExpenseDonut({ categories, currency }: {
             {items.map((item, i) => (
               <li key={item.name} className="anim-rise flex items-center gap-2 text-sm"
                 style={{ animationDelay: `${i * 60}ms` }}>
-                <span className="h-3 w-3 shrink-0 rounded" style={{ background: item.color }} />
+                <span className="h-3 w-3 shrink-0 rounded" style={{ background: safeColor(item.color) }} />
                 <span className="flex-1 font-semibold">{trGroup(item.name)}</span>
                 <span className="font-bold">{Math.round((item.total / total) * 100)}%</span>
                 <span className="text-[var(--dim)]">{fmt(item.total)}</span>

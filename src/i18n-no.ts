@@ -4,6 +4,12 @@
 // El test i18n.test.ts comprueba que ningún tr() falta aquí.
 
 export const DICT: Record<string, string> = {
+  "No se ha podido guardar tu orden. Comprueba tu conexión y vuelve a intentarlo.": "Rekkefølgen din kunne ikke lagres. Sjekk tilkoblingen og prøv igjen.",
+  "No se ha podido actualizar: estás viendo los últimos datos guardados, que pueden no ser los de ahora.": "Kunne ikke oppdatere: du ser de sist lagrede dataene, som kanskje ikke er de nyeste.",
+  "No se ha guardado la copia. Vuelve a intentarlo y elige dónde guardarla.": "Kopien ble ikke lagret. Prøv igjen og velg hvor den skal lagres.",
+  "Tu contraseña para crear el código": "Passordet ditt for å lage koden",
+  "Te la pedimos aquí para que nadie cree un código con tu sesión abierta. En el otro dispositivo solo escribes el código.": "Vi ber om det her så ingen lager en kode med den åpne økten din. På den andre enheten skriver du bare koden.",
+  "Escribe tu contraseña para crear el código.": "Skriv passordet ditt for å lage koden.",
   "No se ha podido abrir esta parte de la app. Revisa tu conexión y reinténtalo.": "Denne delen av appen kunne ikke åpnes. Sjekk tilkoblingen og prøv igjen.",
   "En tu hoja no veo celdas seguras para apuntar, así que antes de guardar solo en la app te preguntaré. Tus números de la hoja se leen tal cual.": "Jeg ser ingen trygge celler i regnearket ditt å registrere i, så jeg spør før jeg lagrer bare i appen. Tallene i regnearket leses som de er.",
   "Mostrar": "Vis",

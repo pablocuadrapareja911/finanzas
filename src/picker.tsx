@@ -3,7 +3,7 @@
 // arrastrando, cuadrícula / lista vertical / horizontal, ocultar
 // las que no se usan y favoritas arriba. Se guarda por persona y
 // hogar en el servidor (updatePickerPrefs) y se sincroniza.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Category, FinKind, PickerPrefs } from "./types";
 import { tr, trGroup, useLang } from "./i18n";
 import { searchCategories } from "./fin102";
@@ -29,7 +29,8 @@ export interface PickerSection {
 export function pickerSections(
   categories: Category[], prefs: PickerPrefs, includeHidden = false,
 ): PickerSection[] {
-  const usable = categories.filter((c) => !c.archived && c.id > 0);
+  // Solo-hoja (id<0) también: se puede apuntar en ellas (M2).
+  const usable = categories.filter((c) => !c.archived);
   const byId = new Map(usable.map((c) => [c.id, c]));
   const hidden = new Set(prefs.hidden);
   const visible = (c: Category) => includeHidden || !hidden.has(c.id);
@@ -119,7 +120,6 @@ interface DragGeom {
 interface DragState {
   catId: number; fromSec: number; fromIdx: number;
   toSec: number; toIdx: number; dy: number; step: number;
-  settling: boolean;
 }
 
 export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
@@ -133,29 +133,50 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
   const [draft, setDraft] = useState<PickerPrefs>(prefs);
   const [newTitle, setNewTitle] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [dragState, setDragState] = useState<DragState | null>(null);
+  // Espejo síncrono: soltar justo tras mover confirma la última
+  // posición aunque React aún no haya repintado.
+  const dragStateRef = useRef<DragState | null>(null);
+  const applyDragState = (next: DragState | null) => {
+    dragStateRef.current = next;
+    setDragState(next);
+  };
   const wrapRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<number, HTMLLIElement>());
   const secRefs = useRef(new Map<number, HTMLDivElement>());
   const geomRef = useRef<DragGeom | null>(null);
   const lastClientY = useRef(0);
   const scrollRaf = useRef(0);
+  // M3: al desmontar no queda ningún rAF de auto-scroll vivo.
+  useEffect(() => () => {
+    cancelAnimationFrame(scrollRaf.current);
+    geomRef.current = null;
+    dragStateRef.current = null;
+  }, []);
   const current = customizing ? draft : prefs;
   const found = search.trim()
-    ? searchCategories(categories.filter((c) => !c.archived && c.id > 0),
+    ? searchCategories(categories.filter((c) => !c.archived),
       search)
     : null;
   const sections = pickerSections(categories, current, customizing);
 
   const startCustomize = () => {
+    setSaveError("");
     setDraft(materializePrefs(categories, prefs));
     setCustomizing(true);
   };
   const save = async () => {
     setSaving(true);
+    setSaveError("");
     try {
       await onSave(draft);
       setCustomizing(false);
+    } catch {
+      // M1: si guardar falla se dice en llano y se sigue
+      // personalizando, nunca en silencio.
+      setSaveError(tr(
+        "No se ha podido guardar tu orden. Comprueba tu conexión y vuelve a intentarlo."));
     } finally { setSaving(false); }
   };
   const patchSection = (i: number, fn: (ids: number[]) => number[]) =>
@@ -194,13 +215,12 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
       if (toSec === g.fromSec && i === g.fromIdx) return;
       if (r.mid < center) toIdx++;
     });
-    setDragState((prev) => {
-      if (prev && (prev.toSec !== toSec || prev.toIdx !== toIdx)) {
-        navigator.vibrate?.(8);
-      }
-      return { catId: g.catId, fromSec: g.fromSec, fromIdx: g.fromIdx,
-        toSec, toIdx, dy, step: g.height + 6, settling: false };
-    });
+    const prev = dragStateRef.current;
+    if (prev && (prev.toSec !== toSec || prev.toIdx !== toIdx)) {
+      navigator.vibrate?.(8);
+    }
+    applyDragState({ catId: g.catId, fromSec: g.fromSec,
+      fromIdx: g.fromIdx, toSec, toIdx, dy, step: g.height + 6 });
   };
   const scrollerOf = (el: HTMLElement): HTMLElement | null => {
     let node: HTMLElement | null = el.parentElement;
@@ -265,36 +285,23 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
     };
     lastClientY.current = e.clientY;
     navigator.vibrate?.(12);
-    setDragState({ catId, fromSec: si, fromIdx: ci, toSec: si, toIdx: ci,
-      dy: 0, step: rect.height + 6, settling: false });
+    applyDragState({ catId, fromSec: si, fromIdx: ci, toSec: si,
+      toIdx: ci, dy: 0, step: rect.height + 6 });
     autoScroll(e.currentTarget);
   };
   const endDrag = (commit: boolean) => {
     cancelAnimationFrame(scrollRaf.current);
     const g = geomRef.current;
     geomRef.current = null;
-    if (!g || !commit) { setDragState(null); return; }
-    setDragState((prev) => {
-      if (!prev) return null;
-      const dest = g.sections[prev.toSec]!;
-      const rowsWithout = dest.rows.filter(
-        (_, i) => !(prev.toSec === g.fromSec && i === g.fromIdx));
-      const insertionTop = prev.toIdx < rowsWithout.length
-        ? rowsWithout[prev.toIdx]!.top
-        : rowsWithout.length
-          ? rowsWithout[rowsWithout.length - 1]!.bottom + 6
-          : dest.top + 52;
-      const adj = prev.toSec > g.fromSec
-        || (prev.toSec === g.fromSec && prev.toIdx > g.fromIdx)
-        ? prev.step : 0;
-      const finalDy = insertionTop - g.origTop - adj;
-      setTimeout(() => {
-        setDraft((d) => ({ ...d, sections: commitDragMove(
-          d.sections, g.catId, prev.toSec, prev.toIdx) }));
-        setDragState(null);
-      }, 160);
-      return { ...prev, dy: finalDy, settling: true };
-    });
+    const prev = dragStateRef.current;
+    if (!g || !commit || !prev) { applyDragState(null); return; }
+    // M3: el movimiento se confirma en el borrador ANTES de
+    // animar el encaje. Antes se animaba primero y se confirmaba
+    // 160 ms después con un temporizador: si la pantalla se
+    // cerraba en ese hueco, el movimiento se perdía.
+    setDraft((d) => ({ ...d, sections: commitDragMove(
+      d.sections, g.catId, prev.toSec, prev.toIdx) }));
+    applyDragState(null);
   };
   const rowShift = (si: number, ci: number, catId: number): number => {
     const d = dragState;
@@ -478,9 +485,9 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
                   }}
                   style={{
                     transform: shift
-                      ? `translateY(${shift}px)${dragging && !dragState.settling ? " scale(1.02)" : ""}`
+                      ? `translateY(${shift}px)${dragging ? " scale(1.02)" : ""}`
                       : undefined,
-                    transition: dragging && !dragState.settling
+                    transition: dragging
                       ? "none" : "transform 160ms ease",
                     zIndex: dragging ? 20 : undefined,
                     position: dragging ? "relative" : undefined,
@@ -550,6 +557,10 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
           )}
         </div>
       ))}
+      {saveError && (
+        <p role="alert" className="rounded-2xl bg-[#db2777]/10 p-3 font-bold text-[#db2777]">
+          {saveError}</p>
+      )}
       <div className="flex gap-2">
         <button type="button" onClick={() => setCustomizing(false)}
           className="spring flex-1 rounded-2xl bg-[var(--surface-2)] py-3.5 font-extrabold">
@@ -559,7 +570,14 @@ export function CategoryPicker({ categories, prefs, onSelect, onSave }: {
           {saving ? tr("Guardando…") : tr("Guardar a mi gusto ✓")}</button>
       </div>
       <button type="button"
-        onClick={() => setDraft({ ...DEFAULT_PICKER })}
+        onClick={() => {
+          // M1: materializar el borrador por defecto para que
+          // títulos, flechas y «Mover» sigan funcionando tras
+          // volver a como venía (con sections: [] no había
+          // sección real que tocar).
+          setSaveError("");
+          setDraft(materializePrefs(categories, { ...DEFAULT_PICKER }));
+        }}
         className="spring w-full rounded-2xl py-2 font-bold text-[var(--dim)]">
         {tr("Volver a como venía")}</button>
     </div>

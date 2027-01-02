@@ -14,8 +14,9 @@ import type { Category, CountMode, Dashboard, Entry, FinKind, Goal, PickerPrefs,
 import { CategoryPicker, DEFAULT_PICKER } from "./picker";
 import {
   fmtFor, MONTHS, MONTHS_SHORT, newIdempotencyKey, PALETTE,
-  parseAmount, SECTION_COLORS, todayKey,
+  parseAmount, safeColor, SECTION_COLORS, todayKey,
 } from "./lib";
+import { saveBackupFile } from "./backup-download";
 import {
   AnimatedMoney, Card, Icon, ICONS, LazyBoundary, lazyWithRetry,
   ProgressBar, SectionTitle,
@@ -106,6 +107,16 @@ export function App() {
   const cached = cachedSnapshot?.dashboard;
   const [year, setYear] = useState(
     () => cached?.year ?? new Date().getFullYear());
+  // A2: la copia vieja se pinta provisional en su año, pero al
+  // llegar el primer panel fresco se salta al año actual (antes
+  // se quedaba atascado en el año de la copia). Si la persona ya
+  // cambió el año a mano en esta sesión, manda ella.
+  const yearChangedByHand = useRef(false);
+  const freshYearJumpDone = useRef(false);
+  const changeYearByHand = (next: number) => {
+    yearChangedByHand.current = true;
+    setYear(next);
+  };
   const [flash, setFlash] = useState("");
   const [addFor, setAddFor] = useState<
     { category: Category | null; month?: number } | null>(null);
@@ -180,6 +191,17 @@ export function App() {
       });
     }
   }, [query.data, query.dataUpdatedAt, ownerKey, cached]);
+  useEffect(() => {
+    if (freshYearJumpDone.current) return;
+    // Panel fresco = recién traído del servidor, no la copia.
+    if (!query.data || query.dataUpdatedAt === 0
+      || query.data === cached) return;
+    freshYearJumpDone.current = true;
+    const current = new Date().getFullYear();
+    if (!yearChangedByHand.current && year !== current) {
+      setYear(current);
+    }
+  }, [query.data, query.dataUpdatedAt, cached, year]);
   useEffect(() => {
     const onChange = () => {
       // Cambio de hogar: fuera el panel anterior de pantalla y de
@@ -292,12 +314,12 @@ export function App() {
   const queryIsFetching = query.isFetching;
   const refetchDashboard = query.refetch;
   useEffect(() => {
-    if (!showingCached || !queryIsError || queryIsFetching) return;
+    if (!data || !queryIsError || queryIsFetching) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") void refetchDashboard();
     }, 20_000);
     return () => window.clearInterval(id);
-  }, [showingCached, queryIsError, queryIsFetching, refetchDashboard]);
+  }, [data, queryIsError, queryIsFetching, refetchDashboard]);
   const sectionProps = {
     nowMonth, fmt, onFlash: showFlash, invalidate,
     canWrite: entryCanWrite, meId: user?.id ?? null, isOwner,
@@ -320,12 +342,12 @@ export function App() {
           <button type="button" aria-label={tr("Año anterior")}
             disabled={year <= minYear}
             className="spring h-9 w-9 rounded-full font-extrabold disabled:opacity-30"
-            onClick={() => setYear((y) => Math.max(minYear, y - 1))}>‹</button>
+            onClick={() => changeYearByHand(Math.max(minYear, year - 1))}>‹</button>
           <span className="min-w-16 text-center text-sm font-extrabold">{tr("Año")} {year}</span>
           <button type="button" aria-label={tr("Año siguiente")}
             disabled={year >= maxYear}
             className="spring h-9 w-9 rounded-full font-extrabold disabled:opacity-30"
-            onClick={() => setYear((y) => Math.min(maxYear, y + 1))}>›</button>
+            onClick={() => changeYearByHand(Math.min(maxYear, year + 1))}>›</button>
         </div>
       </header>
 
@@ -398,6 +420,19 @@ export function App() {
             {canWrite && sheetReadOnly && activeTab === "inicio" && (
               <div role="status" className="rounded-[22px] bg-[#059669]/12 p-4 text-sm font-semibold">
                 {tr("En tu hoja no veo celdas seguras para apuntar, así que antes de guardar solo en la app te preguntaré. Tus números de la hoja se leen tal cual.")}
+              </div>
+            )}
+            {query.isError && !showingCached && (
+              <div role="alert" className="rounded-[22px] bg-[#d97706]/14 p-4 text-sm font-semibold">
+                {tr("No se ha podido actualizar: estás viendo los últimos datos guardados, que pueden no ser los de ahora.")}
+                <button type="button" disabled={retrying}
+                  aria-live="polite"
+                  onClick={() => void retryDashboard()}
+                  className="spring ml-2 rounded-full bg-[var(--surface)] px-3 py-1 font-extrabold disabled:opacity-70">
+                  {retryButtonLabel}</button>
+                {retryError && (
+                  <p role="alert" className="mt-2 font-bold">{retryError}</p>
+                )}
               </div>
             )}
             {showingCached && cachedSnapshot?.savedAt && (
@@ -828,7 +863,7 @@ const EntryRow = memo(function EntryRow({ entry, fmt, canWrite, meId, isOwner, o
     <li className="py-3">
       <div className="flex items-center gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
-          style={{ background: `${entry.categoryColor ?? "#6366f1"}22` }}>
+          style={{ background: `${safeColor(entry.categoryColor)}22` }}>
           {entry.categoryIcon ?? "•"}</span>
         <div className="min-w-0 flex-1">
           <p className={`line-clamp-2 break-words font-bold ${entry.undone ? "line-through opacity-50" : ""}`}>
@@ -1297,7 +1332,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
               style={{ animationDelay: `${i * 50}ms` }}
               aria-label={tr("Apuntar en {0}", [c.name])}>
               <span className="flex h-11 w-11 items-center justify-center rounded-2xl text-xl"
-                style={{ background: `${c.color}22` }}>{c.icon}</span>
+                style={{ background: `${safeColor(c.color)}22` }}>{c.icon}</span>
               <span className="line-clamp-2 text-center text-[13px] font-bold leading-tight">
                 {c.name}</span>
             </button>
@@ -1365,7 +1400,7 @@ function Inicio({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite, meI
                       : tr("te quedan {0}", [fmt(b.leftCents)])}</span>
                 </div>
                 <ProgressBar height={9}
-                  color={b.over ? "#db2777" : b.category.color}
+                  color={b.over ? "#db2777" : safeColor(b.category.color)}
                   pct={b.budgetCents > 0
                     ? (b.spentCents / b.budgetCents) * 100 : 0} />
                 <p className="text-xs font-semibold text-[var(--dim)]">
@@ -1407,11 +1442,11 @@ function GoalRow({ goal, fmt }: { goal: Goal; fmt: Fmt }) {
           {achieved && (
             <span className="ml-2 rounded-full bg-[#059669] px-2.5 py-0.5 text-xs font-extrabold text-white">
               {tr("🎉 conseguida")}</span>)}</span>
-        <span className="font-extrabold" style={{ color: goal.color }}>
+        <span className="font-extrabold" style={{ color: safeColor(goal.color) }}>
           {fmt(goal.savedCents)}</span>
         <span className="text-sm text-[var(--dim)]">{tr("de")} {fmt(goal.targetCents)}</span>
       </div>
-      <ProgressBar pct={pct} color={goal.color} />
+      <ProgressBar pct={pct} color={safeColor(goal.color)} />
       {goal.deadline && (
         <p className="mt-1 text-xs text-[var(--dim)]">{tr("Para el")} {fmtDateKey(goal.deadline)}</p>)}
     </div>
@@ -1485,7 +1520,7 @@ function Meses({ data, nowMonth, fmt, canWrite, onAdd, onFlash,
                   aria-label={tr("Apuntar en {0}", [c.name])}
                   className="spring flex min-w-0 flex-1 items-center gap-3 text-left">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg"
-                  style={{ background: `${c.color}22` }}>{c.icon}</span>
+                  style={{ background: `${safeColor(c.color)}22` }}>{c.icon}</span>
                 <div className="min-w-0 flex-1">
                   <p className={`line-clamp-2 break-words font-bold ${isArchivedCategory(c) ? "opacity-60" : ""}`}>
                     {c.name}{isArchivedCategory(c) ? tr(" · archivada") : ""}</p>
@@ -1562,7 +1597,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite,
           {tr("Ninguna categoría se llama así. Prueba con otra palabra o crea una en Categorías.")}</p></Card>
       )}
       {groups.map(([group, cats], gi) => {
-        const color = cats[0]?.color ?? "#6366f1";
+        const color = safeColor(cats[0]?.color);
         const total = cats.reduce((s, c) => s + c.annualCents, 0);
         return (
           <Card key={group} color={color} delay={gi * 70}>
@@ -1584,7 +1619,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite,
                         onClick={() => onAdd(c)}
                         aria-label={tr("Apuntar en {0}", [c.name])}
                         className="spring flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-xl"
-                        style={{ background: `${c.color}22` }}>{c.icon}</button>
+                        style={{ background: `${safeColor(c.color)}22` }}>{c.icon}</button>
                       <div className="min-w-0 flex-1">
                         <button type="button" disabled={!canWrite}
                           onClick={() => onAdd(c)}
@@ -1612,7 +1647,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite,
                       {canWrite && (
                       <button type="button" onClick={() => onAdd(c)}
                         className="spring rounded-full px-5 py-2.5 text-[15px] font-extrabold text-white"
-                        style={{ background: c.color }}>
+                        style={{ background: safeColor(c.color) }}>
                         {tr("+ Apuntar")}</button>
                       )}
                       <button type="button"
@@ -1649,7 +1684,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite,
                     </div>
                     {c.budgetCents !== null && (
                       <div className="mt-2 pl-14">
-                        <ProgressBar color={monthAmount > c.budgetCents ? "#db2777" : c.color}
+                        <ProgressBar color={monthAmount > c.budgetCents ? "#db2777" : safeColor(c.color)}
                           height={9}
                           pct={c.budgetCents > 0 ? (monthAmount / c.budgetCents) * 100 : 0} />
                         <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
@@ -1689,7 +1724,7 @@ function Categorias({ data, nowMonth, fmt, onAdd, onFlash, invalidate, canWrite,
             {deletedCats.map((c) => (
               <li key={`del-${c.id}`} className="flex items-center gap-3 py-2.5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl opacity-60"
-                  style={{ background: `${c.color}22` }}>{c.icon}</span>
+                  style={{ background: `${safeColor(c.color)}22` }}>{c.icon}</span>
                 <span className="min-w-0 flex-1 line-clamp-2 break-words font-bold opacity-70">
                   {c.name}  {tr("· archivada")}
 {c.budgetCents !== null
@@ -1905,7 +1940,7 @@ function SheetShell({ title, color, onClose, children, busy = false }: {
           ✕
         </button>
         <h2 className="mb-4 pr-12 text-2xl font-extrabold tracking-tight"
-          style={{ color }}>{title}</h2>
+          style={{ color: safeColor(color) }}>{title}</h2>
         <SheetErrorBoundary onClose={close}>{children}</SheetErrorBoundary>
       </div>
     </div>,
@@ -2031,7 +2066,10 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     },
   };
   const idemFingerprint = () => [
-    category?.id ?? "", parseAmount(amount), date, note.trim(),
+    // M7: el hogar entra en la huella: el mismo apunte en otro
+    // hogar no reutiliza la clave de este.
+    data.householdId, category?.id ?? "", parseAmount(amount), date,
+    note.trim(),
   ].join("|");
   const save = useMutation({
     mutationFn: () => editing
@@ -2091,7 +2129,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     <SheetShell title={editing
         ? tr("Editar apunte{0}", [category ? ` · ${category.icon} ${category.name}` : ""])
         : category ? `${category.icon} ${category.name}` : tr("Apuntar")}
-      color={category?.color ?? "#6366f1"} onClose={onClose}
+      color={safeColor(category?.color)} onClose={onClose}
       busy={save.isPending}>
       {!category ? (
         <CategoryPicker categories={data.categories} prefs={pickerPrefs}
@@ -2118,7 +2156,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
               placeholder="0,00" className={`${inputCls} text-center !text-5xl font-extrabold`} />
             {preview && (
               <p role="status" className="mt-2 text-center text-2xl font-extrabold"
-                style={{ color: category.color }}>
+                style={{ color: safeColor(category.color) }}>
                 {preview}</p>
             )}
             {category.kind === "expense" ? (
@@ -2186,7 +2224,7 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
           {error && <p role="alert" className="rounded-2xl bg-[#db2777]/10 p-3 font-bold text-[#db2777]">{error}</p>}
           <button type="button" disabled={save.isPending} onClick={submit}
             className="spring w-full rounded-[22px] py-4 text-xl font-extrabold text-white shadow-lg disabled:opacity-50"
-            style={{ background: `linear-gradient(140deg, ${category.color}, ${category.color}bb)` }}>
+            style={{ background: `linear-gradient(140deg, ${safeColor(category.color)}, ${safeColor(category.color)}bb)` }}>
             {save.isPending ? tr("Guardando…")
               : warnings.length > 0 && !confirmedWarnings
                 ? tr("Revisar y guardar")
@@ -2209,9 +2247,11 @@ function CategorySheet({ data, category, onClose, onDone }: {
   useLang();
   const [name, setName] = useState(category?.name ?? "");
   const [kind, setKind] = useState<FinKind>(category?.kind ?? "expense");
-  const [group, setGroup] = useState(category?.group ?? tr("Vida diaria"));
+  // M10: el grupo guardado es canónico en español; se traduce
+  // solo al pintar (trGroup en las opciones).
+  const [group, setGroup] = useState(category?.group ?? "Vida diaria");
   const [allowDuplicate, setAllowDuplicate] = useState(false);
-  const [color, setColor] = useState(category?.color ?? "#db2777");
+  const [color, setColor] = useState(safeColor(category?.color, "#db2777"));
   const [icon, setIcon] = useState(category?.icon ?? "⭐");
   const [budget, setBudget] = useState(
     category?.budgetCents != null ? String(category.budgetCents / 100).replace(".", ",") : "");
@@ -2587,7 +2627,7 @@ function GoalManager({ goal, fmt, currency, onFlash, invalidate }: {
         <button type="button" disabled={move.isPending}
           onClick={() => move.mutate("add")}
           className="spring shrink-0 rounded-2xl px-4 font-extrabold text-white disabled:opacity-50"
-          style={{ background: goal.color }}>{tr("Sumar")}</button>
+          style={{ background: safeColor(goal.color) }}>{tr("Sumar")}</button>
         <button type="button" disabled={move.isPending}
           onClick={() => move.mutate("subtract")}
           className="spring shrink-0 rounded-2xl bg-[var(--surface)] px-4 font-extrabold disabled:opacity-50">
@@ -2646,7 +2686,7 @@ function GoalManager({ goal, fmt, currency, onFlash, invalidate }: {
           <button type="button" disabled={saveEdit.isPending}
             onClick={() => saveEdit.mutate()}
             className="spring w-full rounded-2xl py-3 font-extrabold text-white disabled:opacity-50"
-            style={{ background: goal.color }}>
+            style={{ background: safeColor(goal.color) }}>
             {saveEdit.isPending ? tr("Guardando…") : tr("Guardar meta")}</button>
         </div>
       )}
@@ -2805,7 +2845,7 @@ function Ajustes({ data, fmt, onFlash, invalidate, isOwner }: {
   const [confirmRestore, setConfirmRestore] = useState(false);
   const exportData = useMutation({
     mutationFn: async (confirmWord: string):
-      Promise<{ text: string; complete: boolean }> => {
+      Promise<{ complete: boolean }> => {
       if (!canExportBackup(isOwner)) {
         throw new Error(tr(VIEWER_NO_EXPORT_MESSAGE));
       }
@@ -2815,27 +2855,30 @@ function Ajustes({ data, fmt, onFlash, invalidate, isOwner }: {
         allYears: true, includeEntries: true, confirmWord });
       const complete = res.complete === true
         || serverBackupLooksComplete(res.backup) || res.scope === "all";
-      return {
-        text: typeof res.backup === "string"
-          ? res.backup : JSON.stringify(res.backup, null, 2),
-        complete };
+      const text = typeof res.backup === "string"
+        ? res.backup : JSON.stringify(res.backup, null, 2);
+      // A3: en la APK se guarda/comparte con Filesystem+Share y
+      // en web se descarga revocando con retardo. El éxito solo
+      // se enseña cuando la entrega termina de verdad.
+      try {
+        await saveBackupFile(
+          complete ? "moneyflow-copia-completa.json"
+            : "moneyflow-copia.json", text);
+      } catch {
+        throw new Error("__backup_delivery__");
+      }
+      return { complete };
     },
-    onSuccess: ({ text, complete }) => {
+    onSuccess: ({ complete }) => {
       setConfirmExport(false);
-      const blob = new Blob([text], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = complete
-        ? "moneyflow-copia-completa.json" : "moneyflow-copia.json";
-      a.click();
-      URL.revokeObjectURL(url);
       onFlash(backupDownloadMessage(complete));
     },
     onError: (e) => {
       setConfirmExport(false);
-      onFlash(exportFailureMessage(
-        e instanceof ApiError ? e : null, isOwner));
+      onFlash(e instanceof Error && e.message === "__backup_delivery__"
+        ? tr("No se ha guardado la copia. Vuelve a intentarlo y elige dónde guardarla.")
+        : exportFailureMessage(
+            e instanceof ApiError ? e : null, isOwner));
     },
   });
   const [restoreFile, setRestoreFile] = useState<{

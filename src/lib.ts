@@ -122,5 +122,20 @@ export const todayKey = (): string => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
-export const newIdempotencyKey = (): string =>
-  `fin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+export const newIdempotencyKey = (): string => {
+  try {
+    const uuid = globalThis.crypto?.randomUUID?.();
+    if (uuid) return `fin-${uuid}`;
+  } catch { /* contexto no seguro: clave de reserva */ }
+  return `fin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+/**
+ * Color que viene de datos (categoría, meta…): solo se pinta si es
+ * «#rrggbb» tal cual. Cualquier otra cosa (nombre, url(…), vacío)
+ * cae al color de reserva y nunca llega al CSS.
+ */
+export const safeColor = (
+  color: string | null | undefined, fallback = "#6366f1",
+): string => (typeof color === "string"
+  && /^#[0-9a-fA-F]{6}$/.test(color) ? color : fallback);
