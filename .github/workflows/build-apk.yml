@@ -181,7 +181,7 @@ jobs:
           echo "- APK en la Release: $APK_IN_RELEASE; construir APK aquí: $BUILD_APK (secretos: $HAS_SECRETS)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4.4.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 
@@ -258,7 +258,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4.4.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 
@@ -364,7 +364,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4.4.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 
