@@ -7,7 +7,8 @@ import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, APP_VERSION } from "./api";
 import { AccountSection, useAuth } from "./auth";
-import type { Category, CountMode, Dashboard, Entry, FinKind, Goal, Tab } from "./types";
+import type { Category, CountMode, Dashboard, Entry, FinKind, Goal, PickerPrefs, Tab } from "./types";
+import { CategoryPicker, DEFAULT_PICKER } from "./picker";
 import {
   fmtFor, MONTHS, MONTHS_SHORT, newIdempotencyKey, PALETTE,
   parseAmount, SECTION_COLORS, todayKey,
@@ -154,8 +155,8 @@ export function App() {
   const sheetInterp = data?.sheetInterpretation ?? null;
   const sheetNeedsConfirm = sheetInterp?.needsConfirmation === true;
   const sheetReadOnly = sheetInterp?.readOnly === true;
-  // Rocío 2027-01-02: hoja solo lectura no esconde «+ Apuntar»:
-  // se apunta en la app y se suma encima, sin tocar su hoja.
+  // 1.0.24: apuntar escribe en la hoja de Google también en
+  // estructuras flexibles; «+ Apuntar» nunca se esconde.
   const entryCanWrite = canWrite && !sheetNeedsConfirm;
   const availableYears = data?.availableYears ?? data?.sheet?.availableYears
     ?? data?.sheet?.years ?? [];
@@ -258,7 +259,7 @@ export function App() {
             )}
             {canWrite && sheetReadOnly && activeTab === "inicio" && (
               <div role="status" className="rounded-[22px] bg-[#059669]/12 p-4 text-sm font-semibold">
-                {tr("Tu hoja se lee tal cual y no se toca. Lo que apuntes con «+ Apuntar» queda guardado en la app y se suma a tus números aquí.")}
+                {tr("En tu hoja no veo celdas seguras para apuntar, así que antes de guardar solo en la app te preguntaré. Tus números de la hoja se leen tal cual.")}
               </div>
             )}
             {showingCached && cachedSnapshot?.savedAt && (
@@ -729,6 +730,17 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
   meId: number | string | null; isOwner: boolean;
 }) {
   useLang();
+  const [open, setOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem("moneyflow-history-open") !== "0";
+    } catch { return true; }
+  });
+  const toggleOpen = () => setOpen((o) => {
+    try {
+      window.localStorage.setItem("moneyflow-history-open", o ? "0" : "1");
+    } catch { /* sin almacenamiento */ }
+    return !o;
+  });
   const [query, setQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [entries, setEntries] = useState<Entry[] | null>(null);
@@ -754,7 +766,16 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
   };
   return (
     <Card color="#0284c7" delay={360}>
-      <SectionTitle color="#0284c7">{tr("Historial completo")}</SectionTitle>
+      <button type="button" aria-expanded={open} onClick={toggleOpen}
+        className="spring mb-1 flex w-full items-center justify-between gap-3 py-1 text-left">
+        <span className="text-lg font-extrabold tracking-tight text-[#0284c7]">
+          {tr("Historial completo")}</span>
+        <span className="flex items-center gap-1 rounded-full bg-[#0284c7]/12 px-3 py-1.5 text-sm font-extrabold text-[#0284c7]">
+          {open ? tr("Ocultar") : tr("Mostrar")}
+          <span aria-hidden="true">{open ? "▲" : "▼"}</span>
+        </span>
+      </button>
+      {open && (<>
       {!showSearch && (
         <button type="button" onClick={() => setShowSearch(true)}
           className="spring mb-2 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-extrabold">
@@ -806,6 +827,7 @@ function HistoryCard({ data, fmt, onFlash, invalidate, canWrite, meId, isOwner }
           className="spring mt-2 w-full rounded-2xl bg-[var(--surface-2)] py-2.5 font-bold disabled:opacity-50">
           {loading ? tr("Cargando…") : tr("Ver apuntes más antiguos")}</button>
       )}
+      </>)}
       {editing && (
         <AddEntrySheet data={data} entry={editing}
           initial={data.categories.find((c) => c.id === editing.categoryId) ?? null}
@@ -1770,7 +1792,9 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     : todayKey()));
   const [note, setNote] = useState(editing?.note ?? "");
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
+  const [pickerPrefs, setPickerPrefs] = useState<PickerPrefs>(
+    data.pickerPrefs ?? DEFAULT_PICKER);
+  const queryClient = useQueryClient();
   const [confirmedWarnings, setConfirmedWarnings] = useState(false);
   const warningShownAt = useRef<number | null>(null);
   const resetWarnings = () => {
@@ -1797,6 +1821,16 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
   }
   const yearWarning = otherYearWarning(date, data.year);
   if (yearWarning) warnings.push(yearWarning);
+  // 1.0.24: ¿hay celda segura en la hoja para esta categoría y mes?
+  const writesToSheet = data.mode === "sheet" && Boolean(category)
+    && (category!.writableMonths
+      ? category!.writableMonths[monthIndex] === true
+      : data.sheetInterpretation?.readOnly !== true);
+  const noSafeCell = data.mode === "sheet" && Boolean(category)
+    && !writesToSheet;
+  if (noSafeCell) {
+    warnings.push(tr("¿Guardar solo en la app? No saldrá en tu hoja de Google."));
+  }
 
   const idemStore = {
     get: (k: string) => {
@@ -1816,11 +1850,12 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     mutationFn: () => editing
       ? api.editEntry({
           entryId: editing.id, categoryId: category!.id,
-          amountCents: parseAmount(amount), date, note: note.trim() })
+          amountCents: parseAmount(amount), date, note: note.trim(),
+          allowAppOnly: noSafeCell })
         .then((r) => ({ entry: r.entry, duplicated: false }))
       : api.addEntry({
           categoryId: category!.id, amountCents: parseAmount(amount),
-          date, note: note.trim(),
+          date, note: note.trim(), allowAppOnly: noSafeCell,
           idempotencyKey: stableIdempotencyKey(
             idemStore, idemFingerprint(), Date.now(), newIdempotencyKey) }),
     onSuccess: (res) => {
@@ -1831,9 +1866,10 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
       ? tr("Apunte corregido ✓")
       : res.duplicated
         ? tr("Ya estaba apuntado (no se ha duplicado)")
-        : data.mode === "sheet" && data.sheetInterpretation?.readOnly
-          ? tr("Apuntado en la app ✓ Tu hoja no se toca.")
-          : data.mode === "sheet" ? tr("Apuntado en tu hoja ✓") : tr("Apuntado ✓"));
+        : noSafeCell
+          ? tr("Guardado solo en la app ✓ No sale en tu hoja de Google.")
+          : data.mode === "sheet"
+            ? tr("Apuntado en tu hoja de Google ✓") : tr("Apuntado ✓"));
     },
     onError: (e) => setError(friendlyErrorMessage(
       e instanceof Error ? e.message : "",
@@ -1864,7 +1900,6 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
     setError(""); save.mutate();
   };
   const isRefund = category?.kind === "expense" && cents < 0;
-  const found = searchCategories(data.categories, search);
   return (
     <SheetShell title={editing
         ? tr("Editar apunte{0}", [category ? ` · ${category.icon} ${category.name}` : ""])
@@ -1872,41 +1907,13 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
       color={category?.color ?? "#6366f1"} onClose={onClose}
       busy={save.isPending}>
       {!category ? (
-        <div className="space-y-5">
-          <div>
-            <label className={labelCls} htmlFor="cat-search">
-              
-{tr("Buscar categoría")}</label>
-            <input id="cat-search" autoFocus value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={tr("Comida, salario, ocio…")}
-              className={inputCls} />
-          </div>
-          {found.length === 0 && (
-            <p className="font-semibold text-[var(--dim)]">
-              
-{tr("Ninguna categoría se llama así. Prueba con otra palabra o crea una en Categorías.")}</p>
-          )}
-          {(["expense", "income", "income_x", "saving"] as FinKind[]).map((kind) => {
-            const cats = found.filter((c) => c.kind === kind);
-            if (cats.length === 0) return null;
-            return (
-            <div key={kind}>
-              <p className="mb-2 font-extrabold">{tr(KIND_PLURAL[kind])}</p>
-              <div className="grid grid-cols-3 gap-2">
-                {cats.map((c) => (
-                  <button key={c.id} type="button" onClick={() => { setCategory(c); resetWarnings(); }}
-                    className="spring flex flex-col items-center gap-1 rounded-3xl bg-[var(--surface-2)] px-1 py-3">
-                    <span className="text-2xl">{c.icon}</span>
-                    <span className="line-clamp-2 text-center text-[13px] font-bold leading-tight">
-                      {c.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-            );
-          })}
-        </div>
+        <CategoryPicker categories={data.categories} prefs={pickerPrefs}
+          onSelect={(c) => { setCategory(c); resetWarnings(); }}
+          onSave={async (prefs) => {
+            const res = await api.updatePickerPrefs({ prefs });
+            setPickerPrefs(res.pickerPrefs);
+            void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+          }} />
       ) : (
         <div className="space-y-4">
           <button type="button" onClick={() => { setCategory(null); resetWarnings(); }}
@@ -1974,9 +1981,9 @@ function AddEntrySheet({ data, initial, entry, initialMonth, onClose, onDone }: 
           )}
           {data.mode === "sheet" && (
             <p className="rounded-2xl bg-[var(--surface-2)] p-3 text-sm font-semibold">
-              {data.sheetInterpretation?.readOnly
-                ? tr("Quedará guardado en la app y se sumará a «{0}» en el mes de la fecha. Tu hoja no se toca.", [category.name])
-                : <>{tr("Se sumará a «")}{category.name}{tr("» en tu hoja, en el mes de la fecha. Las fórmulas de tu hoja no se tocan.")}</>}
+              {noSafeCell
+                ? tr("No veo una celda segura en tu hoja para «{0}» en ese mes, así que no escribo en tu hoja a ciegas. Si guardas igualmente, quedará solo en la app y se sumará a tus números aquí, pero no saldrá en tu hoja de Google.", [category.name])
+                : <>{tr("Se sumará a «")}{category.name}{tr("» en tu hoja de Google, en el mes de la fecha. Las fórmulas y totales de tu hoja no se pisan.")}</>}
             </p>
           )}
           {warnings.length > 0 && (

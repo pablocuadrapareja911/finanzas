@@ -21,6 +21,8 @@ export type Category = {
   /** Servidor 1.0.1: archivada con histórico (sigue contando). */
   archived?: boolean;
   countMode?: CountMode;
+  /** 1.0.24: meses con celda segura en la hoja de Google. */
+  writableMonths?: boolean[];
   deleted?: boolean;
   inheritedCents?: number | null;
 };
@@ -89,6 +91,7 @@ export type SheetStatus = {
 export type SheetInterpretation = {
   layout: string; confidence: "high" | "medium" | "low";
   needsConfirmation: boolean; canConfirm: boolean; readOnly: boolean;
+  writable?: boolean;
   signature: string; tabTitle: string; year: number;
   understood: string[]; questions: string[]; confirmed?: boolean;
 };
@@ -97,7 +100,14 @@ export type SheetError = {
   code: string; message: string; year: number;
   canCreateYearTab: boolean; canDisconnect: boolean;
 };
+/** 1.0.24: selector de categorías de «+ Apuntar» a tu gusto. */
+export type PickerPrefs = {
+  layout: "grid" | "list" | "horizontal";
+  sections: Array<{ id: string; title: string; categoryIds: number[] }>;
+  hidden: number[]; favorites: number[];
+};
 export type Dashboard = {
+  pickerPrefs?: PickerPrefs;
   mode: "local" | "sheet"; year: number; householdId: number;
   /** 1.0.2: nombre del hogar visible en Inicio. */
   householdName?: string | null; name?: string | null;

@@ -462,9 +462,12 @@ export const api = {
   getDashboard: (args: { year?: number; forceSheetRefresh?: boolean } = {}) =>
     callAction<Dashboard>("getDashboard", { ...args }),
   addEntry: (args: { categoryId: number; amountCents: number; date: string;
-    note?: string; idempotencyKey: string }) =>
+    note?: string; idempotencyKey: string; allowAppOnly?: boolean }) =>
     callAction<{ entry: Dashboard["entries"][number]; duplicated: boolean }>(
       "addEntry", { ...args }),
+  updatePickerPrefs: (args: { prefs: import("./types").PickerPrefs }) =>
+    callAction<{ pickerPrefs: import("./types").PickerPrefs }>(
+      "updatePickerPrefs", { ...args }),
   undoEntry: (args: { entryId: number }) =>
     callAction<{ entry: Dashboard["entries"][number] }>("undoEntry", { ...args }),
   /** Historial completo 1.0.2: buscador + paginación, con
@@ -474,7 +477,8 @@ export const api = {
     callAction<{ entries: Dashboard["entries"]; total?: number;
       hasMore?: boolean }>("listEntries", { ...args }),
   editEntry: (args: { entryId: number; categoryId?: number;
-    amountCents?: number; date?: string; note?: string }) =>
+    amountCents?: number; date?: string; note?: string;
+    allowAppOnly?: boolean }) =>
     callAction<{ entry: Dashboard["entries"][number] }>(
       "editEntry", { ...args, id: args.entryId }),
   redoEntry: (args: { entryId: number }) =>

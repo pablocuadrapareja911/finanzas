@@ -1,8 +1,8 @@
 {
   "name": "finanzas",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "private": true,
-  "description": "MoneyFlow de Pablo: app Android y web al unísono (misma www/), patrón Home Stuff/Suscripciones.",
+  "description": "MoneyFlow de Pablo: app Android y web al un\u00edsono (misma www/), patr\u00f3n Home Stuff/Suscripciones.",
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {
@@ -10,7 +10,7 @@
     "build:apk": "bun ./build-client.mjs && npx cap sync android && cd android && ./gradlew assembleDebug",
     "sync": "npx cap sync android",
     "typecheck": "bun x tsc --noEmit -p tsconfig.json",
-    "test": "bun test src/api.test.ts src/ota.test.ts src/deep-link.test.ts src/scroll-lock.test.ts src/sheet-shell.test.ts src/startup-cache.test.ts src/lib.test.ts src/fin101.test.ts src/fin102.test.ts src/i18n.test.ts"
+    "test": "bun test src/api.test.ts src/ota.test.ts src/deep-link.test.ts src/scroll-lock.test.ts src/sheet-shell.test.ts src/startup-cache.test.ts src/lib.test.ts src/fin101.test.ts src/fin102.test.ts src/i18n.test.ts src/picker.test.ts"
   },
   "dependencies": {
     "@capacitor/action-sheet": "7.0.4",
